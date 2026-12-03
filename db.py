@@ -1,0 +1,179 @@
+"""
+İsteğe bağlı veritabanı katmanı (YALNIZCA SENTETİK VERİ).
+
+- Bağlantı adresi yalnızca DATABASE_URL ortam değişkeninden okunur; kodda şifre yoktur.
+- DATABASE_URL tanımlı değilse depo_ortamdan() None döner ve uygulama veritabanısız çalışır.
+- Kural motoru veritabanını tanımaz; HastaDeposu.ilac_gecmisi bir "geçmiş kaynağı" olarak
+  rule_engine.SutKuralMotoru.analiz_et'e verilir.
+- Tablo tanımları schema.sql ile birebir aynıdır.
+"""
+import os
+from typing import List, Optional
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    false,
+    func,
+    select,
+    true,
+)
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import declarative_base
+from sqlalchemy.pool import StaticPool
+
+from rule_engine import GecmisKaynagiHatasi
+from schemas import GecmisIlac
+
+Base = declarative_base()
+
+
+class Patient(Base):
+    __tablename__ = "patients"
+    __table_args__ = (
+        # Gerçek T.C. kimlik no 0 ile başlamaz -> sütuna yalnızca sahte değer yazılabilir.
+        CheckConstraint("tc_no_masked LIKE '0%'", name="ck_patients_tc_sentetik"),
+    )
+
+    patient_id = Column(Integer, primary_key=True, autoincrement=True)
+    patient_code = Column(String(20), nullable=False, unique=True)
+    tc_no_masked = Column(String(11), nullable=False)
+    birth_year = Column(Integer)
+    gender = Column(String(10))
+    is_synthetic = Column(Boolean, nullable=False, default=True, server_default=true())
+
+
+class MedicalReport(Base):
+    __tablename__ = "medical_reports"
+
+    report_id = Column(Integer, primary_key=True, autoincrement=True)
+    patient_id = Column(Integer, ForeignKey("patients.patient_id"))
+    icd10_kodu = Column(String(10))  # serbest metin, FK yok (ICD CSV'den gelir)
+    doctor_specialty = Column(String(100))
+    report_start_date = Column(Date)
+    report_end_date = Column(Date)
+    approved_daily_dose = Column(Integer)
+
+
+class Prescription(Base):
+    __tablename__ = "prescriptions"
+
+    prescription_id = Column(Integer, primary_key=True, autoincrement=True)
+    patient_id = Column(Integer, ForeignKey("patients.patient_id"), index=True)
+    ilac_adi = Column(String(255), nullable=False)  # serbest metin, FK yok
+    prescribed_daily_dose = Column(Integer)
+    dispensed_date = Column(Date)
+    prescription_days = Column(Integer)
+    is_deduction_risk = Column(Boolean, default=False, server_default=false())
+    deduction_reason = Column(Text)
+
+
+# ----------------------------------------------------------- Anonim istatistik
+# Kişisel veri YOK: yalnızca gün, ilaç grubu kodu, genel durum, kural kodu, kural durumu
+# ve sayaç. Olay başına satır tutulmaz; aynı günün aynı kombinasyonu tek satırda sayılır,
+# böylece tek tek analizler birbirine bağlanamaz. İzinli sütunlar testle denetlenir.
+ISTATISTIK_GRUPSUZ = "YOK"  # ilaç grubu eşleşmediğinde (PK'de NULL olamaz)
+
+
+class IstatistikSonuc(Base):
+    """Günlük genel durum sayaçları (analiz başına 1 artış)."""
+
+    __tablename__ = "stats_daily_outcomes"
+
+    tarih = Column(Date, primary_key=True)  # yalnızca gün; saat yok
+    ilac_grubu = Column(String(50), primary_key=True)
+    genel_durum = Column(String(20), primary_key=True)
+    sayi = Column(Integer, nullable=False, default=0)
+
+
+class IstatistikKural(Base):
+    """Günlük kural sonucu sayaçları (analizdeki her kural sonucu için 1 artış)."""
+
+    __tablename__ = "stats_daily_rules"
+
+    tarih = Column(Date, primary_key=True)
+    ilac_grubu = Column(String(50), primary_key=True)
+    genel_durum = Column(String(20), primary_key=True)
+    kural_kodu = Column(String(50), primary_key=True)
+    kural_durumu = Column(String(20), primary_key=True)
+    sayi = Column(Integer, nullable=False, default=0)
+
+
+def hasta_kodu_normalize(kod: str) -> str:
+    return kod.strip().upper()
+
+
+def veritabani_motoru(url: str) -> Engine:
+    """DATABASE_URL'den SQLAlchemy motoru oluşturur (bağlantıyı hemen açmaz)."""
+    # Sürücü belirtilmemişse psycopg2 kullan (requirements.txt'deki sürücü). SQLAlchemy 2.1
+    # 'postgresql://' için varsayılan olarak psycopg (v3) arar ve kurulu değilse açılışta çöker.
+    # 'postgres://' (eski biçim) de aynı şekilde düzeltilir; açık sürücü ('postgresql+psycopg://') korunur.
+    for onek in ("postgres://", "postgresql://"):
+        if url.startswith(onek):
+            url = "postgresql+psycopg2://" + url[len(onek):]
+            break
+    if url.startswith("sqlite") and (url in ("sqlite://", "sqlite:///:memory:")):
+        # Bellek içi SQLite: tüm bağlantılar aynı veritabanını görsün
+        return create_engine(
+            url, poolclass=StaticPool, connect_args={"check_same_thread": False},
+            hide_parameters=True,
+        )
+    # hide_parameters: hata/log mesajlarına sorgu parametreleri (hasta kodu vb.) yazılmaz
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
+
+
+def tablolari_olustur(engine: Engine) -> List[str]:
+    Base.metadata.create_all(engine)
+    return sorted(Base.metadata.tables)
+
+
+class HastaDeposu:
+    """Sentetik hastaların ilaç geçmişine ince erişim katmanı."""
+
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    def ilac_gecmisi(self, hasta_kodu: str) -> Optional[List[GecmisIlac]]:
+        """
+        Hastanın ilaç geçmişini ilaç adına göre toplanmış kullanım günleriyle döndürür.
+        Hasta yoksa VEYA is_synthetic=false ise None döner (ikisi ayırt edilmez).
+        Veritabanı hatasında GecmisKaynagiHatasi fırlatır (ayrıntı dışarı sızdırılmaz).
+        """
+        kod = hasta_kodu_normalize(hasta_kodu)
+        try:
+            with self._engine.connect() as baglanti:
+                hasta_id = baglanti.execute(
+                    select(Patient.patient_id).where(
+                        Patient.patient_code == kod, Patient.is_synthetic == true()
+                    )
+                ).scalar_one_or_none()
+                if hasta_id is None:
+                    return None
+                satirlar = baglanti.execute(
+                    select(
+                        Prescription.ilac_adi,
+                        func.coalesce(func.sum(Prescription.prescription_days), 0),
+                    )
+                    .where(Prescription.patient_id == hasta_id)
+                    .group_by(Prescription.ilac_adi)
+                    .order_by(Prescription.ilac_adi)
+                ).all()
+        except SQLAlchemyError as hata:
+            raise GecmisKaynagiHatasi("Hasta geçmişi veritabanından okunamadı.") from hata
+        return [GecmisIlac(ilac_adi=ad, kullanim_gun=int(gun)) for ad, gun in satirlar]
+
+
+def depo_ortamdan() -> Optional[HastaDeposu]:
+    """DATABASE_URL tanımlıysa HastaDeposu, değilse None (veritabanısız çalışma)."""
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        return None
+    return HastaDeposu(veritabani_motoru(url))

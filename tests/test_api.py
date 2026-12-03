@@ -1,0 +1,287 @@
+import json
+import re
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+import main
+from rule_engine import SutKuralMotoru
+from schemas import AnalizYaniti, IcdSorguYaniti
+from tests.conftest import GERCEK_KURAL_YOLU, SABIT_BUGUN
+
+GECERLI_ISTEK = {
+    "ilac_adi": "Metformin 850 mg film tablet",
+    "icd_kodu": "E11.6",
+    "hekim_brans": "Dahiliye",
+    "rapor_metni": "Tip 2 DM. HbA1c: 8,2 %, eGFR 74 ml/dk, ALT 31 U/L, AST 28 U/L.",
+    "tahlil_tarihi": "2026-09-15",
+    "gunluk_doz": 2,
+    "recete_gun_sayisi": 90,
+    "gecmis_ilaclar": [],
+    # RECETE_GECERLILIK tarihler yoksa UYARI ürettiği için "geçerli istek" tarihleri içerir
+    "recete_tarihi": "2026-11-06",
+    "teslim_tarihi": "2026-11-09",
+}
+
+URL = "/api/v1/recete-analiz"
+
+
+@pytest.fixture
+def client(motor):
+    """get_motor bağımlılığı sahte CSV'li motorla değiştirilir; gerçek CSV hiç okunmaz."""
+    main.app.dependency_overrides[main.get_motor] = lambda: motor
+    with TestClient(main.app) as c:  # lifespan (başlangıç yüklemesi) de çalışır
+        yield c
+    main.app.dependency_overrides.clear()
+
+
+def test_saglik_kontrolu(client):
+    yanit = client.get("/")
+    assert yanit.status_code == 200
+    govde = yanit.json()
+    assert govde["yuklenen_icd_sayisi"] == 6  # sahte CSV kullanıldığının kanıtı
+    assert govde["atlanan_kayit_sayisi"] == 0
+    assert govde["servis"] == "SUTGuard AI" and govde["durum"] == "calisiyor"
+    assert govde["ilac_grubu_sayisi"] == 3
+    assert govde["kural_versiyonu"] == "2026.1"
+
+
+def test_gecerli_istek(client):
+    yanit = client.post(URL, json=GECERLI_ISTEK)
+    assert yanit.status_code == 200
+    analiz = AnalizYaniti.model_validate(yanit.json())
+    assert analiz.genel_durum == "UYGUN"
+    assert analiz.risk_seviyesi == "DUSUK"
+    assert analiz.ilac_grubu == "GRUP_A_DIABET"
+
+
+def test_zorunlu_alan_eksik(client):
+    istek = {k: v for k, v in GECERLI_ISTEK.items() if k != "icd_kodu"}
+    yanit = client.post(URL, json=istek)
+    assert yanit.status_code == 422
+    assert any(h["loc"][-1] == "icd_kodu" for h in yanit.json()["detail"])
+
+
+def test_gecersiz_tarih_formati(client):
+    yanit = client.post(URL, json={**GECERLI_ISTEK, "tahlil_tarihi": "15-09-2026"})
+    assert yanit.status_code == 422
+    assert any(h["loc"][-1] == "tahlil_tarihi" for h in yanit.json()["detail"])
+
+
+@pytest.mark.parametrize("doz", [0, -1, -0.5])
+def test_gunluk_doz_sifir_veya_negatif(client, doz):
+    yanit = client.post(URL, json={**GECERLI_ISTEK, "gunluk_doz": doz})
+    assert yanit.status_code == 422
+    assert any(h["loc"][-1] == "gunluk_doz" for h in yanit.json()["detail"])
+
+
+@pytest.mark.parametrize("alan, deger", [
+    ("rapor_gunluk_doz", 0), ("rapor_gunluk_doz", -1), ("rapor_gunluk_doz", "0"),
+    ("rapor_gunluk_doz", "-2"), ("rapor_gunluk_doz", True), ("rapor_gunluk_doz", "3*1" + " " * 60),
+    ("doz_semasi", "1*1" + " " * 60),
+    ("rapor_var", "belki"), ("recete_tarihi", "06-11-2026"), ("teslim_tarihi", "yarın"),
+    ("rapor_baslangic_tarihi", "2026-13-01"), ("rapor_bitis_tarihi", 5.5),
+])
+def test_yeni_alanlar_gecersizse_422(client, alan, deger):
+    yanit = client.post(URL, json={**GECERLI_ISTEK, alan: deger})
+    assert yanit.status_code == 422
+    assert any(h["loc"][-1] == alan for h in yanit.json()["detail"])
+
+
+def test_yeni_alanlar_isteğe_bagli_eski_istek_200(client):
+    # Yeni alanlar olmadan gönderilen eski biçimdeki istek hâlâ kabul edilir (geriye uyumluluk)
+    eski = {k: v for k, v in GECERLI_ISTEK.items() if k not in ("recete_tarihi", "teslim_tarihi")}
+    yanit = client.post(URL, json=eski)
+    assert yanit.status_code == 200
+    kurallar = {k["kural_kodu"]: k["durum"] for k in yanit.json()["kural_sonuclari"]}
+    assert kurallar["RECETE_GECERLILIK"] == "UYARI"
+
+
+@pytest.mark.parametrize("deger, beklenen", [
+    (2, "UYGUN"), (2.5, "UYGUN"), ("2", "UYGUN"), ("1,5", "KESINTI_RISKI"),
+    ("3*1", "UYGUN"), ("2*850 mg", "UYGUN"), ("sabah akşam", "UYARI"),
+])
+def test_rapor_gunluk_doz_bicimleri_kabul_edilir(client, deger, beklenen):
+    # GECERLI_ISTEK: Metformin 850 mg, günlük doz 2 tablet. JSON sayısı da kabul edilir.
+    yanit = client.post(URL, json={**GECERLI_ISTEK, "rapor_gunluk_doz": deger})
+    assert yanit.status_code == 200
+    durumlar = {k["kural_kodu"]: k["durum"] for k in yanit.json()["kural_sonuclari"]}
+    assert durumlar["RAPOR_DOZ"] == beklenen
+
+
+def test_rapor_gunluk_doz_turkce_hata_mesaji(client):
+    hata = client.post(URL, json={**GECERLI_ISTEK, "rapor_gunluk_doz": 0}).json()["detail"][0]
+    assert hata["type"] == "value_error"
+    assert "0'dan büyük olmalıdır" in hata["msg"]
+
+
+def test_arayuz_yildiz_notu_yok(sayfa):
+    # ICD kuralı yıldızlı kaydı artık UYGUN saydığı için (hekimler yalnızca kodu girer)
+    # arayüzdeki "birincil tanı kodu ile birlikte kullanılmalı" notu kaldırıldı.
+    # API'nin "yildizli" alanı yerinde durur (test_icd_bulunan), arayüz onu kullanmaz.
+    assert "birincil tanı kodu ile birlikte kullanılmalı" not in sayfa.text
+    assert "yildiz-notu" not in sayfa.text
+    assert "govde.yildizli" not in sayfa.text
+
+
+def test_arayuz_rapor_dozu_metin_girisi(sayfa):
+    assert 'id="rapor_gunluk_doz" name="rapor_gunluk_doz" placeholder="örn. 2, 3*1 veya 2*1000 mg"' in sayfa.text
+    assert 'id="ipucu-rapor-doz"' in sayfa.text
+    assert 'var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi"];' in sayfa.text
+
+
+def test_arayuz_rapor_var_uc_secenekli(sayfa):
+    assert '<select id="rapor_var"' in sayfa.text
+    for secenek in ('<option value="">Belirtilmedi</option>', '<option value="true">Var</option>',
+                    '<option value="false">Yok</option>'):
+        assert secenek in sayfa.text
+
+
+def test_gecmis_ilac_hata_konumu_arayuzun_bekledigi_bicimde(client):
+    # Arayüz 422 hatasını loc = ["body", "gecmis_ilaclar", <satır>, <alan>] ile satıra eşler.
+    istek = {**GECERLI_ISTEK, "gecmis_ilaclar": [
+        {"ilac_adi": "Metformin", "kullanim_gun": 30},
+        {"ilac_adi": "Gliklazid", "kullanim_gun": "otuz"},
+    ]}
+    yanit = client.post(URL, json=istek)
+    assert yanit.status_code == 422
+    assert yanit.json()["detail"][0]["loc"] == ["body", "gecmis_ilaclar", 1, "kullanim_gun"]
+
+
+# ------------------------------------------------------------- ICD endpoint'i
+ICD_SATIRLARI = [
+    ("E11.6", "Tip 2 diabetes mellitus, komplikasyonlu"),
+    ("I10", "Esansiyel (primer) hipertansiyon"),
+    ("M07.1", "Artritis Mutilans"),
+    ("M07.1*", "Artritis mutilans (L40.5)"),
+    ("M09.1*", "Juvenil artrit, Crohn hastalığında"),
+]
+
+
+@pytest.fixture
+def icd_client(tmp_path):
+    yol = tmp_path / "icd_api.csv"
+    satirlar = ["﻿icd_code,description"] + [f'{k},"{a}"' for k, a in ICD_SATIRLARI]
+    yol.write_text("\n".join(satirlar) + "\n", encoding="utf-8")
+    m = SutKuralMotoru(csv_yolu=yol, kural_yolu=GERCEK_KURAL_YOLU)
+    main.app.dependency_overrides[main.get_motor] = lambda: m
+    with TestClient(main.app) as c:
+        yield c
+    main.app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    "istenen, kod, aciklama, yildizli",
+    [
+        ("E11.6", "E11.6", "Tip 2 diabetes mellitus, komplikasyonlu", False),   # bulunan
+        ("e11.6", "E11.6", "Tip 2 diabetes mellitus, komplikasyonlu", False),   # harf duyarsız
+        ("E116", "E11.6", "Tip 2 diabetes mellitus, komplikasyonlu", False),    # noktasız yedek
+        ("I10", "I10", "Esansiyel (primer) hipertansiyon", False),
+        ("M07.1", "M07.1", "Artritis Mutilans", False),                         # yıldızsız kopya
+        ("M07.1*", "M07.1*", "Artritis mutilans (L40.5)", True),               # yıldızlı, birebir
+        ("M09.1", "M09.1*", "Juvenil artrit, Crohn hastalığında", True),       # yıldız yedeği
+        ("M091", "M09.1*", "Juvenil artrit, Crohn hastalığında", True),        # noktasız + yıldız
+    ],
+)
+def test_icd_bulunan(icd_client, istenen, kod, aciklama, yildizli):
+    yanit = icd_client.get(f"/api/v1/icd/{istenen}")
+    assert yanit.status_code == 200
+    govde = IcdSorguYaniti.model_validate(yanit.json())
+    assert (govde.kod, govde.aciklama, govde.yildizli) == (kod, aciklama, yildizli)
+    assert set(yanit.json()) == {"kod", "aciklama", "yildizli"}
+
+
+@pytest.mark.parametrize("istenen", ["X99.9", "M8140%2F3", "M09.2"])
+def test_icd_bulunamayan(icd_client, istenen):
+    yanit = icd_client.get(f"/api/v1/icd/{istenen}")
+    assert yanit.status_code == 404
+    assert "bulunamadı" in yanit.json()["detail"]
+
+
+def test_icd_url_kodlu_yildiz(icd_client):
+    # Arayüz encodeURIComponent kullanır; '*' kodlanmaz ama kodlansa da çalışmalı
+    assert icd_client.get("/api/v1/icd/M07.1%2A").json()["yildizli"] is True
+
+
+# ------------------------------------------------------------------ Arayüz
+@pytest.fixture
+def sayfa(client):
+    yanit = client.get("/arayuz")
+    assert yanit.status_code == 200
+    return yanit
+
+
+def test_arayuz_html_doner(sayfa):
+    assert sayfa.headers["content-type"].startswith("text/html")
+    assert "SUTGuard AI" in sayfa.text
+    assert "Karar destek aracıdır; nihai SUT yorumu eczacı/SGK mevzuatına aittir" in re.sub(
+        r"<[^>]+>|\s+", lambda m: " " if m.group(0).isspace() else "", sayfa.text
+    )
+
+
+def test_arayuz_harici_kaynak_yok(sayfa):
+    assert "http://" not in sayfa.text
+    assert "https://" not in sayfa.text
+    assert "//cdn" not in sayfa.text.lower()
+
+
+def test_arayuz_hasta_verisi_saklamaz(sayfa):
+    for yasak in ("localStorage", "sessionStorage", "document.cookie", "indexedDB", "console."):
+        assert yasak not in sayfa.text, yasak
+
+
+def test_arayuz_form_alanlari_sema_ile_ayni(sayfa):
+    from schemas import ReceteGirdi
+
+    for alan in ReceteGirdi.model_fields:
+        if alan != "gecmis_ilaclar":
+            assert f'id="{alan}"' in sayfa.text, alan
+    for brans in ("Dahiliye", "İç Hastalıkları", "Endokrinoloji", "Romatoloji",
+                  "Fiziksel Tıp ve Rehabilitasyon", "Kardiyoloji", "Aile Hekimliği", "Genel Cerrahi"):
+        assert f'<option value="{brans}">' in sayfa.text, brans
+
+
+def test_favicon_bos_204(client):
+    yanit = client.get("/favicon.ico")
+    assert yanit.status_code == 204
+    assert yanit.content == b""
+
+
+def test_swagger_gizli_yollari_gostermez(client):
+    yollar = client.get("/openapi.json").json()["paths"]
+    assert "/favicon.ico" not in yollar
+    assert "/arayuz" not in yollar
+    assert {"/", "/api/v1/recete-analiz", "/api/v1/icd/{kod}"} <= set(yollar)
+
+
+def test_arayuz_get_kok_hala_json(client):
+    yanit = client.get("/")
+    assert yanit.headers["content-type"].startswith("application/json")
+
+
+def _ornekler(sayfa_metni):
+    blok = re.search(
+        r'<script type="application/json" id="ornek-verileri">(.*?)</script>', sayfa_metni, re.S
+    )
+    assert blok, "örnek veri bloğu bulunamadı"
+    return json.loads(blok.group(1))
+
+
+@pytest.mark.parametrize("beklenen", ["UYGUN", "UYARI", "KESINTI_RISKI"])
+def test_arayuz_ornekleri_beklenen_sonucu_verir(client, sayfa, beklenen):
+    """Arayüzdeki 'Örnek yükle' verileri, arayüzün yapacağı gibi gönderilir (boş alanlar çıkarılır)."""
+    ornek = _ornekler(sayfa.text)[beklenen]
+    istek = {k: v for k, v in ornek["girdi"].items() if v not in (None, "", [])}
+    # Tarihler bugüne göre: {"tahlil_tarihi": 45, "recete_tarihi": 0, ...} = kaç gün önce
+    for alan, gun_once in ornek["tarih_gun_once"].items():
+        istek[alan] = (SABIT_BUGUN - timedelta(days=gun_once)).isoformat()
+
+    yanit = client.post(URL, json=istek)
+    assert yanit.status_code == 200
+    govde = yanit.json()
+    assert govde["genel_durum"] == beklenen, [
+        (k["kural_kodu"], k["durum"]) for k in govde["kural_sonuclari"] if k["durum"] != "UYGUN"]
+    # Örnekler beklenen sonucu yeni kurallar yüzünden değil, kendi senaryolarıyla vermeli
+    assert all(k["durum"] == "UYGUN" for k in govde["kural_sonuclari"]
+               if k["kural_kodu"] in ("RECETE_GECERLILIK", "RAPOR_GEREKLI", "LAB_LDL"))

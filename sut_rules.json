@@ -1,0 +1,99 @@
+{
+  "sut_rules_version": "2026.1",
+  "recete_gecerlilik_is_gunu": 4,
+  "recete_gecerlilik_not": "eczacı beyanı, SUT ile doğrulanmadı",
+  "gun_sayimi_baslangici": "ertesi_gun",
+  "gun_sayimi_not": "Reçete günü sayılmaz, ertesi günden başlanır ('ertesi_gun'); 'ayni_gun' reçete gününü de sayar. Eczacıyla doğrulanacak.",
+  "drug_groups": [
+    {
+      "group_code": "GRUP_A_DIABET",
+      "group_name": "Oral Antidiyabetikler ve İnsülinler",
+      "drug_keywords": [
+        "metformin", "gliklazid", "gliclazide", "glimepirid", "glimepiride",
+        "sitagliptin", "vildagliptin", "linagliptin", "empagliflozin",
+        "dapagliflozin", "pioglitazon", "insulin", "glargin", "lantus"
+      ],
+      "allowed_icd_prefixes": ["E10", "E11", "E12", "E13", "E14"],
+      "required_doctor_specialties": ["Dahiliye", "İç Hastalıkları", "Endokrinoloji"],
+      "max_daily_dose": 2,
+      "max_prescription_days": 90,
+      "required_lab_tests": [
+        {
+          "test_name": "HbA1c",
+          "min_value": 7.0,
+          "validity_months": 6
+        }
+      ],
+      "clinical_warnings": [
+        {
+          "test_name": "GFR",
+          "operator": "<",
+          "value": 30,
+          "message": "GFR < 30: metformin kullanımı kontrendike olabilir, hekimle teyit edin."
+        },
+        {
+          "test_name": "GFR",
+          "operator": "<",
+          "value": 45,
+          "message": "GFR < 45: doz azaltımı/yakın takip gerekebilir."
+        }
+      ],
+      "previous_medication_required": false
+    },
+    {
+      "group_code": "GRUP_B_ROMATOLOJI",
+      "group_name": "Biyolojik Ajanlar ve Anti-TNF",
+      "drug_keywords": [
+        "adalimumab", "etanersept", "etanercept", "infliksimab", "infliximab", "golimumab"
+      ],
+      "allowed_icd_prefixes": ["M05", "M06", "M07", "M08", "M45", "L40", "K50", "K51"],
+      "required_doctor_specialties": ["Romatoloji", "Fiziksel Tıp ve Rehabilitasyon"],
+      "max_daily_dose": 1,
+      "max_prescription_days": 30,
+      "required_lab_tests": [
+        {
+          "test_name": "CRP",
+          "min_value": 10.0,
+          "validity_months": 3
+        }
+      ],
+      "clinical_warnings": [],
+      "previous_medication_required": true,
+      "previous_medication_group": "GRUP_A_DIABET",
+      "previous_medication_days": 90
+    },
+    {
+      "group_code": "GRUP_C_STATIN",
+      "group_name": "Statinler (Lipid düşürücüler)",
+      "drug_keywords": ["atorvastatin", "rosuvastatin", "simvastatin", "pravastatin"],
+      "allowed_icd_prefixes": ["E78", "I20", "I21", "I25", "I63"],
+      "required_doctor_specialties": [],
+      "max_daily_dose": 1,
+      "max_prescription_days": 90,
+      "rapor_gerekli": true,
+      "rapor_gerekli_not": "eczacı beyanı, SUT ile doğrulanmadı",
+      "required_lab_tests": [
+        {
+          "test_name": "LDL",
+          "min_value": null,
+          "not": "Yalnızca varlık kontrolü, eşik yok: LDL içermeyen rapor kesinti nedeni (eczacı beyanı, SUT ile doğrulanmadı)"
+        }
+      ],
+      "clinical_warnings": [
+        {
+          "test_name": "ALT",
+          "operator": ">",
+          "value": 120,
+          "message": "ALT çok yüksek (>3x normal üst sınır civarı): statin güvenliği için hekimle teyit edin."
+        },
+        {
+          "test_name": "AST",
+          "operator": ">",
+          "value": 120,
+          "message": "AST çok yüksek (>3x normal üst sınır civarı): statin güvenliği için hekimle teyit edin."
+        }
+      ],
+      "previous_medication_required": false
+    }
+  ]
+}

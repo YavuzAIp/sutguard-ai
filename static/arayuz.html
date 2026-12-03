@@ -1,0 +1,1122 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light dark">
+<title>SUTGuard AI · Reçete Analizi</title>
+<style>
+  :root {
+    --zemin: #f4f6f8;
+    --yuzey: #ffffff;
+    --yuzey-2: #eef1f4;
+    --metin: #1b2530;
+    --metin-soluk: #55616e;
+    --cizgi: #cfd6dd;
+    --vurgu: #1f5fa8;
+    --vurgu-metin: #ffffff;
+    --odak: #1f5fa8;
+
+    --uygun: #1d7a3d;
+    --uygun-zemin: #e6f4ea;
+    --uyari: #8a5300;
+    --uyari-zemin: #fff3dc;
+    --kesinti: #b3261e;
+    --kesinti-zemin: #fdeceb;
+
+    --golge: 0 1px 2px rgba(0, 0, 0, .06), 0 2px 8px rgba(0, 0, 0, .05);
+    --yaricap: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --zemin: #12171d;
+      --yuzey: #1b222a;
+      --yuzey-2: #232c36;
+      --metin: #e6ebf0;
+      --metin-soluk: #a3afbb;
+      --cizgi: #36424f;
+      --vurgu: #6ea8ef;
+      --vurgu-metin: #0d1620;
+      --odak: #8bbcf5;
+
+      --uygun: #6fd08f;
+      --uygun-zemin: #15301f;
+      --uyari: #f2b54a;
+      --uyari-zemin: #352812;
+      --kesinti: #ff8a80;
+      --kesinti-zemin: #3a1a19;
+
+      --golge: none;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--zemin);
+    color: var(--metin);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
+    padding-bottom: 4.5rem; /* sabit uyarı bandı için */
+  }
+  .gorunmez {
+    position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .atla {
+    position: absolute; left: -999px; top: .5rem; z-index: 10;
+    background: var(--vurgu); color: var(--vurgu-metin); padding: .5rem .75rem; border-radius: 6px;
+  }
+  .atla:focus { left: .5rem; }
+
+  header.ust {
+    background: var(--yuzey);
+    border-bottom: 1px solid var(--cizgi);
+  }
+  .kap { max-width: 1180px; margin: 0 auto; padding: 0 1rem; }
+  header.ust .kap { display: flex; align-items: baseline; gap: .75rem; flex-wrap: wrap; padding-block: .9rem; }
+  header.ust h1 { font-size: 1.35rem; margin: 0; letter-spacing: .01em; }
+  header.ust p { margin: 0; color: var(--metin-soluk); font-size: .95rem; }
+
+  main.kap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    padding-block: 1.25rem;
+  }
+  @media (min-width: 980px) {
+    main.kap { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+    #sonuc-bolumu { position: sticky; top: 1rem; }
+  }
+
+  .panel {
+    background: var(--yuzey);
+    border: 1px solid var(--cizgi);
+    border-radius: var(--yaricap);
+    box-shadow: var(--golge);
+    padding: 1.1rem;
+  }
+  .panel > h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+
+  .ornekler { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 1rem; }
+  .ornekler span { color: var(--metin-soluk); font-size: .92rem; margin-right: .25rem; }
+
+  .izgara { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+  @media (min-width: 560px) {
+    .izgara { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tam { grid-column: 1 / -1; }
+  }
+  .alan label, .alan .etiket { display: block; font-weight: 600; font-size: .93rem; margin-bottom: .25rem; }
+  .zorunlu { color: var(--kesinti); font-weight: 700; }
+  .ipucu { color: var(--metin-soluk); font-size: .85rem; margin: .2rem 0 0; }
+
+  input, textarea, select, button { font: inherit; color: inherit; }
+  input[type="text"], input[type="date"], textarea, form select {
+    width: 100%;
+    min-height: 2.6rem;
+    padding: .5rem .65rem;
+    border: 1px solid var(--cizgi);
+    border-radius: 7px;
+    background: var(--yuzey);
+  }
+  textarea { min-height: 7.5rem; resize: vertical; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, [tabindex="-1"]:focus-visible {
+    outline: 3px solid var(--odak);
+    outline-offset: 2px;
+  }
+  [aria-invalid="true"] { border-color: var(--kesinti) !important; border-width: 2px !important; }
+
+  .hata { color: var(--kesinti); font-size: .88rem; margin: .25rem 0 0; font-weight: 600; }
+  .hata:empty { display: none; }
+  .hata::before { content: "✕ "; }
+
+  .icd-bilgi { font-size: .9rem; margin: .35rem 0 0; min-height: 1.2em; }
+  .icd-bilgi.tamam { color: var(--uygun); }
+  .icd-bilgi.yok { color: var(--kesinti); font-weight: 600; }
+  .icd-bilgi.bekliyor { color: var(--metin-soluk); }
+
+  button {
+    cursor: pointer;
+    border-radius: 7px;
+    border: 1px solid var(--cizgi);
+    background: var(--yuzey-2);
+    padding: .5rem .85rem;
+    min-height: 2.6rem;
+  }
+  button:hover { filter: brightness(.97); }
+  button[disabled] { cursor: progress; opacity: .7; }
+  .birincil { background: var(--vurgu); border-color: var(--vurgu); color: var(--vurgu-metin); font-weight: 700; padding-inline: 1.25rem; }
+  .ikincil { background: transparent; }
+  .eylemler { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.1rem; }
+
+  fieldset { border: 1px solid var(--cizgi); border-radius: 8px; padding: .75rem; margin: 0; }
+  legend { font-weight: 600; font-size: .93rem; padding: 0 .35rem; }
+  .gecmis-satir {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem;
+    padding: .6rem 0; border-bottom: 1px dashed var(--cizgi);
+  }
+  .gecmis-satir:last-of-type { border-bottom: 0; }
+  @media (min-width: 560px) {
+    .gecmis-satir { grid-template-columns: minmax(0, 3fr) minmax(0, 1.3fr) auto; align-items: end; }
+  }
+  .gecmis-satir .hata { grid-column: 1 / -1; }
+  .gecmis-bos { color: var(--metin-soluk); font-size: .9rem; margin: .25rem 0 .5rem; }
+
+  .ozet-hata {
+    border: 2px solid var(--kesinti); background: var(--kesinti-zemin); color: var(--metin);
+    border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1rem;
+  }
+  .ozet-hata h3 { margin: 0 0 .35rem; font-size: 1rem; color: var(--kesinti); }
+  .ozet-hata ul { margin: 0; padding-left: 1.2rem; }
+  .ozet-hata a { color: inherit; }
+
+  /* ----- Sonuçlar ----- */
+  .bos-durum { color: var(--metin-soluk); }
+  .genel-kart {
+    border-radius: var(--yaricap);
+    border: 2px solid currentColor;
+    border-left-width: 10px;
+    padding: 1rem 1.1rem;
+    margin-bottom: 1rem;
+  }
+  .genel-kart .baslik { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+  .genel-kart .ikon {
+    display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%;
+    background: currentColor; font-size: 1.45rem; font-weight: 800; flex: none;
+  }
+  .genel-kart .ikon span { color: var(--yuzey); }
+  .genel-kart .durum-adi { font-size: 1.6rem; font-weight: 800; letter-spacing: .02em; }
+  .genel-kart dl { display: grid; grid-template-columns: auto 1fr; gap: .2rem .9rem; margin: .8rem 0 .4rem; color: var(--metin); }
+  .genel-kart dt { color: var(--metin-soluk); }
+  .genel-kart dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .genel-kart .ozet { margin: .4rem 0 0; color: var(--metin); font-size: 1.02rem; }
+
+  .uygun   { color: var(--uygun);   background: var(--uygun-zemin); }
+  .uyari   { color: var(--uyari);   background: var(--uyari-zemin); }
+  .kesinti { color: var(--kesinti); background: var(--kesinti-zemin); }
+
+  .rozet {
+    display: inline-flex; align-items: center; gap: .3rem;
+    font-size: .78rem; font-weight: 800; letter-spacing: .04em;
+    padding: .15rem .55rem; border-radius: 999px; border: 1.5px solid currentColor; white-space: nowrap;
+  }
+  .kurallar { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
+  .kural {
+    background: var(--yuzey); border: 1px solid var(--cizgi); border-left: 6px solid var(--cizgi);
+    border-radius: 8px; padding: .7rem .85rem;
+  }
+  .kural.k-kesinti { border-left-color: var(--kesinti); }
+  .kural.k-uyari   { border-left-color: var(--uyari); }
+  .kural.k-uygun   { border-left-color: var(--uygun); }
+  .kural .ust-satir { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+  .kural h4 { margin: 0; font-size: 1rem; }
+  .kural .kod { color: var(--metin-soluk); font-size: .8rem; font-family: ui-monospace, Consolas, monospace; }
+  .kural p { margin: .35rem 0 0; overflow-wrap: anywhere; }
+  .kural .aksiyon { color: var(--metin); background: var(--yuzey-2); border-radius: 6px; padding: .35rem .55rem; }
+  .kural .aksiyon strong { font-weight: 700; }
+
+  h3.alt-baslik { font-size: 1rem; margin: 1rem 0 .5rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--cizgi); }
+  th { color: var(--metin-soluk); font-weight: 600; }
+  td.sayi { font-variant-numeric: tabular-nums; font-weight: 600; }
+  td.yok { color: var(--metin-soluk); }
+
+  .mesaj-kutu {
+    border-radius: 8px; padding: .8rem 1rem; border: 2px solid var(--kesinti);
+    background: var(--kesinti-zemin);
+  }
+  .mesaj-kutu strong { color: var(--kesinti); }
+
+  .istatistik-kap { padding-bottom: 1.25rem; }
+  .istatistik-kap summary { cursor: pointer; font-weight: 700; font-size: 1.05rem; }
+  .istatistik-kap summary:focus-visible { outline: 3px solid var(--odak); outline-offset: 2px; }
+  .istatistik-kontrol { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .9rem 0 .25rem; }
+  .istatistik-kontrol select {
+    font: inherit; color: inherit; background: var(--yuzey); min-height: 2.6rem;
+    border: 1px solid var(--cizgi); border-radius: 7px; padding: .4rem .6rem;
+  }
+  .istatistik-izgara { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  @media (min-width: 760px) { .istatistik-izgara { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); } }
+
+  footer.sabit-uyari {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    background: var(--yuzey-2); border-top: 2px solid var(--uyari);
+    font-size: .9rem; padding: .6rem 1rem; text-align: center;
+  }
+  footer.sabit-uyari strong { color: var(--uyari); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .genel-kart, .kural { animation: belir .18s ease-out; }
+    @keyframes belir { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+  }
+</style>
+</head>
+<body>
+<a class="atla" href="#form-baslik">Forma atla</a>
+
+<header class="ust">
+  <div class="kap">
+    <h1>SUTGuard AI</h1>
+    <p>Reçete ve rapor için SUT uyumluluk ön kontrolü</p>
+  </div>
+</header>
+
+<main class="kap">
+  <section class="panel" aria-labelledby="form-baslik">
+    <h2 id="form-baslik">Reçete bilgileri</h2>
+
+    <div class="ornekler" role="group" aria-label="Örnek yükle">
+      <span>Örnek yükle:</span>
+      <button type="button" class="ikincil" data-ornek="UYGUN">✓ Uygun örnek</button>
+      <button type="button" class="ikincil" data-ornek="UYARI">! Uyarı örneği</button>
+      <button type="button" class="ikincil" data-ornek="KESINTI_RISKI">✕ Kesinti riski örneği</button>
+    </div>
+
+    <div id="ozet-hata" class="ozet-hata" role="alert" tabindex="-1" hidden></div>
+
+    <form id="recete-formu" novalidate autocomplete="off">
+      <div class="izgara">
+        <div class="alan tam">
+          <label for="ilac_adi">İlaç adı / etken madde <span class="zorunlu" aria-hidden="true">*</span><span class="gorunmez">(zorunlu)</span></label>
+          <input type="text" id="ilac_adi" name="ilac_adi" aria-describedby="hata-ilac_adi" spellcheck="false">
+          <p class="hata" id="hata-ilac_adi" aria-live="polite"></p>
+        </div>
+
+        <div class="alan">
+          <label for="icd_kodu">ICD-10 tanı kodu <span class="zorunlu" aria-hidden="true">*</span><span class="gorunmez">(zorunlu)</span></label>
+          <input type="text" id="icd_kodu" name="icd_kodu" placeholder="örn. E11.6"
+                 aria-describedby="icd-bilgi hata-icd_kodu" spellcheck="false" autocapitalize="characters">
+          <p class="icd-bilgi" id="icd-bilgi" aria-live="polite"></p>
+          <p class="hata" id="hata-icd_kodu" aria-live="polite"></p>
+        </div>
+
+        <div class="alan">
+          <label for="hekim_brans">Hekim branşı <span class="zorunlu" aria-hidden="true">*</span><span class="gorunmez">(zorunlu)</span></label>
+          <input type="text" id="hekim_brans" name="hekim_brans" list="brans-listesi" aria-describedby="hata-hekim_brans">
+          <datalist id="brans-listesi">
+            <option value="Dahiliye"></option>
+            <option value="İç Hastalıkları"></option>
+            <option value="Endokrinoloji"></option>
+            <option value="Romatoloji"></option>
+            <option value="Fiziksel Tıp ve Rehabilitasyon"></option>
+            <option value="Kardiyoloji"></option>
+            <option value="Aile Hekimliği"></option>
+            <option value="Genel Cerrahi"></option>
+          </datalist>
+          <p class="hata" id="hata-hekim_brans" aria-live="polite"></p>
+        </div>
+
+        <div class="alan tam">
+          <label for="rapor_metni">Rapor metni</label>
+          <textarea id="rapor_metni" name="rapor_metni" aria-describedby="ipucu-rapor hata-rapor_metni"></textarea>
+          <p class="ipucu" id="ipucu-rapor">HbA1c, GFR, ALT/AST, CRP, kreatinin değerleri metinden otomatik okunur.</p>
+          <p class="hata" id="hata-rapor_metni" aria-live="polite"></p>
+        </div>
+
+        <div class="alan">
+          <label for="tahlil_tarihi">Tahlil tarihi</label>
+          <input type="date" id="tahlil_tarihi" name="tahlil_tarihi" aria-describedby="hata-tahlil_tarihi">
+          <p class="hata" id="hata-tahlil_tarihi" aria-live="polite"></p>
+        </div>
+
+        <div class="alan">
+          <label for="gunluk_doz">Günlük doz</label>
+          <input type="text" id="gunluk_doz" name="gunluk_doz" inputmode="decimal" placeholder="örn. 2 veya 1,5" aria-describedby="hata-gunluk_doz">
+          <p class="hata" id="hata-gunluk_doz" aria-live="polite"></p>
+        </div>
+
+        <div class="alan">
+          <label for="recete_gun_sayisi">Reçete süresi (gün)</label>
+          <input type="text" id="recete_gun_sayisi" name="recete_gun_sayisi" inputmode="numeric" placeholder="örn. 30" aria-describedby="hata-recete_gun_sayisi">
+          <p class="hata" id="hata-recete_gun_sayisi" aria-live="polite"></p>
+        </div>
+
+        <div class="alan tam">
+          <fieldset>
+            <legend>Reçete ve rapor</legend>
+            <div class="izgara">
+              <div class="alan">
+                <label for="recete_tarihi">Reçete tarihi</label>
+                <input type="date" id="recete_tarihi" name="recete_tarihi" aria-describedby="hata-recete_tarihi">
+                <p class="hata" id="hata-recete_tarihi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="teslim_tarihi">Teslim tarihi</label>
+                <input type="date" id="teslim_tarihi" name="teslim_tarihi" aria-describedby="hata-teslim_tarihi">
+                <p class="hata" id="hata-teslim_tarihi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="doz_semasi">Doz şeması</label>
+                <input type="text" id="doz_semasi" name="doz_semasi" placeholder="örn. 3*1 veya 2*1000 mg" spellcheck="false" aria-describedby="ipucu-doz hata-doz_semasi">
+                <p class="ipucu" id="ipucu-doz">Günde kaç kez × kaç tablet (3*1) ya da kaç kez × kaç mg (2*1000 mg).</p>
+                <p class="hata" id="hata-doz_semasi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="rapor_var">Rapor var mı?</label>
+                <select id="rapor_var" name="rapor_var" aria-describedby="hata-rapor_var">
+                  <option value="">Belirtilmedi</option>
+                  <option value="true">Var</option>
+                  <option value="false">Yok</option>
+                </select>
+                <p class="hata" id="hata-rapor_var" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="rapor_baslangic_tarihi">Rapor başlangıç tarihi</label>
+                <input type="date" id="rapor_baslangic_tarihi" name="rapor_baslangic_tarihi" aria-describedby="hata-rapor_baslangic_tarihi">
+                <p class="hata" id="hata-rapor_baslangic_tarihi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="rapor_bitis_tarihi">Rapor bitiş tarihi</label>
+                <input type="date" id="rapor_bitis_tarihi" name="rapor_bitis_tarihi" aria-describedby="hata-rapor_bitis_tarihi">
+                <p class="hata" id="hata-rapor_bitis_tarihi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="rapor_gunluk_doz">Rapordaki günlük doz</label>
+                <input type="text" id="rapor_gunluk_doz" name="rapor_gunluk_doz" placeholder="örn. 2, 3*1 veya 2*1000 mg" spellcheck="false" aria-describedby="ipucu-rapor-doz hata-rapor_gunluk_doz">
+                <p class="ipucu" id="ipucu-rapor-doz">Düz sayı = günlük tablet. Doz şeması gibi de yazılabilir: 3*1 ya da 2*1000 mg.</p>
+                <p class="hata" id="hata-rapor_gunluk_doz" aria-live="polite"></p>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="alan tam">
+          <label for="hasta_kodu">Hasta kodu (isteğe bağlı, sentetik)</label>
+          <input type="text" id="hasta_kodu" name="hasta_kodu" placeholder="örn. HASTA-0001"
+                 aria-describedby="ipucu-hasta hasta-bilgi hata-hasta_kodu" spellcheck="false" autocapitalize="characters">
+          <p class="ipucu" id="ipucu-hasta">Yalnızca sentetik test hastaları. Gerçek ad veya T.C. kimlik numarası girmeyin.
+            Kod girilince geçmiş ilaçlar veritabanından getirilir; elle girdiğiniz satırlar önceliklidir.</p>
+          <p class="icd-bilgi" id="hasta-bilgi" aria-live="polite"></p>
+          <p class="hata" id="hata-hasta_kodu" aria-live="polite"></p>
+        </div>
+
+        <div class="alan tam">
+          <fieldset>
+            <legend>Geçmiş ilaç kullanımı</legend>
+            <p class="gecmis-bos" id="gecmis-bos">Kayıt yok. Önceki ilaç şartı olan gruplar (örn. biyolojik ajanlar) için ekleyin.</p>
+            <div id="gecmis-satirlar"></div>
+            <p class="hata" id="hata-gecmis_ilaclar" aria-live="polite"></p>
+            <button type="button" id="gecmis-ekle" class="ikincil">+ İlaç ekle</button>
+          </fieldset>
+        </div>
+      </div>
+
+      <div class="eylemler">
+        <button type="submit" id="analiz-dugmesi" class="birincil">Analiz et</button>
+        <button type="button" id="temizle" class="ikincil">Formu temizle</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel" id="sonuc-bolumu" aria-labelledby="sonuc-baslik" aria-live="polite">
+    <h2 id="sonuc-baslik" tabindex="-1">Analiz sonucu</h2>
+    <div id="sonuc">
+      <p class="bos-durum">Reçete bilgilerini girip <strong>Analiz et</strong> düğmesine basın.</p>
+    </div>
+  </section>
+</main>
+
+<section class="kap istatistik-kap" id="istatistik-kap" aria-label="Anonim istatistik" hidden>
+  <details class="panel" id="istatistik-bolumu">
+    <summary>İstatistik (anonim)</summary>
+    <div class="istatistik-kontrol">
+      <label for="istatistik-gun">Dönem</label>
+      <select id="istatistik-gun">
+        <option value="7">Son 7 gün</option>
+        <option value="30" selected>Son 30 gün</option>
+        <option value="90">Son 90 gün</option>
+      </select>
+      <button type="button" id="istatistik-yenile" class="ikincil">Yenile</button>
+    </div>
+    <p class="ipucu">Yalnızca gün, ilaç grubu, kural kodu ve durum sayıları tutulur; kişisel veri yoktur.
+      5'ten az olan sayılar "&lt;5" olarak gösterilir.</p>
+    <div id="istatistik-icerik" aria-live="polite"></div>
+  </details>
+</section>
+
+<footer class="sabit-uyari" role="note">
+  <strong>⚠ Karar destek aracıdır;</strong> nihai SUT yorumu eczacı/SGK mevzuatına aittir.
+</footer>
+
+<template id="gecmis-sablon">
+  <div class="gecmis-satir">
+    <div class="alan">
+      <label data-rol="ad-etiket">İlaç adı</label>
+      <input type="text" data-rol="ilac_adi" spellcheck="false">
+    </div>
+    <div class="alan">
+      <label data-rol="gun-etiket">Kullanım (gün)</label>
+      <input type="text" data-rol="kullanim_gun" inputmode="numeric">
+    </div>
+    <button type="button" class="ikincil" data-rol="sil">Sil</button>
+    <p class="hata" data-rol="hata" aria-live="polite"></p>
+  </div>
+</template>
+
+<!-- Örnekler: tarihler bugüne göre hesaplanır (tarih_gun_once: alan -> kaç gün önce). Testler de bu bloğu okur. -->
+<script type="application/json" id="ornek-verileri">
+{
+  "UYGUN": {
+    "tarih_gun_once": { "tahlil_tarihi": 45, "recete_tarihi": 0, "teslim_tarihi": 0 },
+    "girdi": {
+      "ilac_adi": "Metformin 850 mg film tablet",
+      "icd_kodu": "E11.6",
+      "hekim_brans": "Dahiliye",
+      "rapor_metni": "Tip 2 DM tanılı hasta. HbA1c: 8,2 %, eGFR 74 ml/dk, ALT 31 U/L, AST 28 U/L.",
+      "gunluk_doz": 2,
+      "doz_semasi": "2*1",
+      "recete_gun_sayisi": 90,
+      "gecmis_ilaclar": []
+    }
+  },
+  "UYARI": {
+    "tarih_gun_once": { "recete_tarihi": 0, "teslim_tarihi": 0 },
+    "girdi": {
+      "ilac_adi": "Atorvastatin 20 mg film tablet",
+      "icd_kodu": "E78",
+      "hekim_brans": "Kardiyoloji",
+      "rapor_metni": "Hiperlipidemi tanılı hasta. LDL 160 mg/dL, ALT 150 U/L, AST 40 U/L.",
+      "rapor_var": true,
+      "gunluk_doz": 1,
+      "recete_gun_sayisi": 30,
+      "gecmis_ilaclar": []
+    }
+  },
+  "KESINTI_RISKI": {
+    "tarih_gun_once": { "tahlil_tarihi": 20, "recete_tarihi": 0, "teslim_tarihi": 0 },
+    "girdi": {
+      "ilac_adi": "Adalimumab 40 mg kullanıma hazır enjektör",
+      "icd_kodu": "M06.9",
+      "hekim_brans": "Kardiyoloji",
+      "rapor_metni": "Romatoid artrit. CRP 18 mg/L.",
+      "gunluk_doz": 1,
+      "recete_gun_sayisi": 30,
+      "gecmis_ilaclar": [{ "ilac_adi": "Metformin 1000 mg", "kullanim_gun": 30 }]
+    }
+  }
+}
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  // Gizlilik: bu betik hiçbir veriyi tarayıcı depolamasına, çereze veya konsola yazmaz.
+  var API_ANALIZ = "/api/v1/recete-analiz";
+  var API_ICD = "/api/v1/icd/";
+  var API_HASTA = "/api/v1/hasta/";
+  var ZAMAN_ASIMI_MS = 30000;
+
+  var ALAN_ADLARI = {
+    ilac_adi: "İlaç adı",
+    icd_kodu: "ICD-10 tanı kodu",
+    hekim_brans: "Hekim branşı",
+    rapor_metni: "Rapor metni",
+    tahlil_tarihi: "Tahlil tarihi",
+    gunluk_doz: "Günlük doz",
+    recete_gun_sayisi: "Reçete süresi",
+    gecmis_ilaclar: "Geçmiş ilaç kullanımı",
+    kullanim_gun: "Kullanım (gün)",
+    hasta_kodu: "Hasta kodu",
+    recete_tarihi: "Reçete tarihi",
+    teslim_tarihi: "Teslim tarihi",
+    doz_semasi: "Doz şeması",
+    rapor_var: "Rapor var mı?",
+    rapor_baslangic_tarihi: "Rapor başlangıç tarihi",
+    rapor_bitis_tarihi: "Rapor bitiş tarihi",
+    rapor_gunluk_doz: "Rapordaki günlük doz"
+  };
+  var METIN_ALANLARI = ["ilac_adi", "icd_kodu", "hekim_brans", "rapor_metni", "tahlil_tarihi", "gunluk_doz", "recete_gun_sayisi",
+    "recete_tarihi", "teslim_tarihi", "doz_semasi", "rapor_var", "rapor_baslangic_tarihi", "rapor_bitis_tarihi", "rapor_gunluk_doz",
+    "hasta_kodu"];
+  // rapor_gunluk_doz metin olarak gider: "2", "3*1" ve "2*1000 mg" sunucuda çevrilir.
+  var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi"];
+
+  var DURUM = {
+    UYGUN:         { etiket: "UYGUN",         ikon: "✓", sinif: "uygun",   kural: "k-uygun",   sira: 2 },
+    UYARI:         { etiket: "UYARI",         ikon: "!", sinif: "uyari",   kural: "k-uyari",   sira: 1 },
+    KESINTI_RISKI: { etiket: "KESİNTİ RİSKİ", ikon: "✕", sinif: "kesinti", kural: "k-kesinti", sira: 0 }
+  };
+  var RISK = { DUSUK: "Düşük", ORTA: "Orta", YUKSEK: "Yüksek" };
+  var SAYI_BICIMI = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 });
+
+  var form = document.getElementById("recete-formu");
+  var analizDugmesi = document.getElementById("analiz-dugmesi");
+  var sonucKutusu = document.getElementById("sonuc");
+  var sonucBolumu = document.getElementById("sonuc-bolumu");
+  var sonucBaslik = document.getElementById("sonuc-baslik");
+  var ozetHata = document.getElementById("ozet-hata");
+  var gecmisKap = document.getElementById("gecmis-satirlar");
+  var gecmisBos = document.getElementById("gecmis-bos");
+  var gecmisEkle = document.getElementById("gecmis-ekle");
+  var sablon = document.getElementById("gecmis-sablon");
+  var icdGirdi = document.getElementById("icd_kodu");
+  var icdBilgi = document.getElementById("icd-bilgi");
+  var hastaGirdi = document.getElementById("hasta_kodu");
+  var hastaBilgi = document.getElementById("hasta-bilgi");
+  var hastaIstekNo = 0;
+  var ORNEKLER = JSON.parse(document.getElementById("ornek-verileri").textContent);
+
+  var satirSayaci = 0;
+  var icdIstekNo = 0;
+
+  // ------------------------------------------------------------ Yardımcılar
+  function el(etiket, sinif, metin) {
+    var d = document.createElement(etiket);
+    if (sinif) d.className = sinif;
+    if (metin !== undefined && metin !== null) d.textContent = String(metin);
+    return d;
+  }
+
+  function temizle(dugum) {
+    while (dugum.firstChild) dugum.removeChild(dugum.firstChild);
+  }
+
+  function bugundenOnce(gun) {
+    var t = new Date();
+    t.setDate(t.getDate() - gun);
+    var a = String(t.getMonth() + 1).padStart(2, "0");
+    var g = String(t.getDate()).padStart(2, "0");
+    return t.getFullYear() + "-" + a + "-" + g;
+  }
+
+  // "1,5" -> 1.5 ; sayı değilse ham metin gönderilir ve sunucu 422 ile açıklar.
+  function sayiyaCevir(ham) {
+    var t = ham.replace(",", ".");
+    return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : ham;
+  }
+
+  function turkceHata(h) {
+    var c = h.ctx || {};
+    switch (h.type) {
+      case "missing": return "Bu alan zorunludur.";
+      case "string_too_short": return "En az " + c.min_length + " karakter olmalıdır.";
+      case "greater_than": return c.gt + " değerinden büyük olmalıdır.";
+      case "greater_than_equal": return "En az " + c.ge + " olmalıdır.";
+      case "float_parsing": case "float_type": return "Geçerli bir sayı girin (örn. 2 veya 1,5).";
+      case "int_parsing": case "int_type": return "Geçerli bir tam sayı girin.";
+      case "int_from_float": return "Ondalıksız bir tam sayı girin.";
+      case "date_parsing": case "date_from_datetime_parsing": case "date_from_datetime_inexact": case "date_type":
+        return "Geçerli bir tarih girin.";
+      case "string_type": return "Metin olarak girilmelidir.";
+      case "list_type": return "Liste biçiminde olmalıdır.";
+      case "bool_parsing": case "bool_type": return "Listeden bir seçim yapın.";
+      case "string_too_long": return "En fazla " + c.max_length + " karakter olmalıdır.";
+      // Sunucudaki doğrulayıcıların Türkçe mesajı ("Value error, ..." önekiyle gelir)
+      case "value_error": return String(h.msg || "Geçersiz değer.").replace(/^Value error,\s*/, "");
+      case "string_pattern_mismatch": return "Takma kod biçiminde girin (örn. HASTA-0001).";
+      default: return "Geçersiz değer.";
+    }
+  }
+
+  // ------------------------------------------------------- Geçmiş ilaç satırları
+  function gecmisDurumunuGuncelle() {
+    var satirlar = gecmisKap.querySelectorAll(".gecmis-satir");
+    gecmisBos.hidden = satirlar.length > 0;
+    satirlar.forEach(function (s, i) {
+      s.querySelector('[data-rol="sil"]').setAttribute("aria-label", (i + 1) + ". geçmiş ilaç satırını sil");
+    });
+  }
+
+  // kaynak: "elle" (kullanıcı girdi) veya "veritabani" (hasta kodundan geldi, değiştirilmedi)
+  function gecmisSatirEkle(veri, odakla, kaynak) {
+    var parca = sablon.content.cloneNode(true);
+    var satir = parca.querySelector(".gecmis-satir");
+    satir.setAttribute("data-kaynak", kaynak || "elle");
+    satir.addEventListener("input", function () { satir.setAttribute("data-kaynak", "elle"); });
+    var no = ++satirSayaci;
+    var ad = satir.querySelector('[data-rol="ilac_adi"]');
+    var gun = satir.querySelector('[data-rol="kullanim_gun"]');
+    var hata = satir.querySelector('[data-rol="hata"]');
+    ad.id = "gecmis-ad-" + no;
+    gun.id = "gecmis-gun-" + no;
+    hata.id = "gecmis-hata-" + no;
+    satir.querySelector('[data-rol="ad-etiket"]').htmlFor = ad.id;
+    satir.querySelector('[data-rol="gun-etiket"]').htmlFor = gun.id;
+    ad.setAttribute("aria-describedby", hata.id);
+    gun.setAttribute("aria-describedby", hata.id);
+    if (veri) {
+      ad.value = veri.ilac_adi || "";
+      gun.value = veri.kullanim_gun !== undefined ? String(veri.kullanim_gun) : "";
+    }
+    satir.querySelector('[data-rol="sil"]').addEventListener("click", function () {
+      satir.remove();
+      gecmisDurumunuGuncelle();
+      gecmisEkle.focus();
+    });
+    gecmisKap.appendChild(satir);
+    gecmisDurumunuGuncelle();
+    if (odakla) ad.focus();
+  }
+
+  gecmisEkle.addEventListener("click", function () { gecmisSatirEkle(null, true); });
+
+  // ----------------------------------------------------------- Yük oluşturma
+  // Boş alanlar JSON'a hiç konmaz (null veya "" gönderilmez).
+  function yukOlustur() {
+    var yuk = {};
+    METIN_ALANLARI.forEach(function (ad) {
+      var deger = document.getElementById(ad).value.trim();
+      if (deger === "") return;
+      if (SAYI_ALANLARI.indexOf(ad) !== -1) deger = sayiyaCevir(deger);
+      if (ad === "rapor_var") deger = (deger === "true");  // "" (belirtilmedi) yukarıda atlandı
+      yuk[ad] = deger;
+    });
+    var gecmis = [];
+    gecmisKap.querySelectorAll(".gecmis-satir").forEach(function (s) {
+      var ad = s.querySelector('[data-rol="ilac_adi"]').value.trim();
+      var gun = s.querySelector('[data-rol="kullanim_gun"]').value.trim();
+      if (ad === "" && gun === "") return; // tamamen boş satır yok sayılır
+      var kayit = {};
+      if (ad !== "") kayit.ilac_adi = ad;
+      if (gun !== "") kayit.kullanim_gun = sayiyaCevir(gun);
+      gecmis.push({ kayit: kayit, satir: s });
+    });
+    // Satırların hepsi hasta kodundan geldiyse ve değiştirilmediyse gönderilmez:
+    // sunucu geçmişi veritabanından kendisi okur (tek kaynak). Elle satır varsa o önceliklidir.
+    var hepsiVeritabanindan = gecmis.length > 0 && gecmis.every(function (g) {
+      return g.satir.getAttribute("data-kaynak") === "veritabani";
+    });
+    if (yuk.hasta_kodu && hepsiVeritabanindan) gecmis = [];
+    if (gecmis.length) yuk.gecmis_ilaclar = gecmis.map(function (g) { return g.kayit; });
+    return { yuk: yuk, gecmisSatirlari: gecmis.map(function (g) { return g.satir; }) };
+  }
+
+  // --------------------------------------------------------------- Hatalar
+  function hatalariTemizle() {
+    form.querySelectorAll(".hata").forEach(function (p) { p.textContent = ""; });
+    form.querySelectorAll('[aria-invalid="true"]').forEach(function (g) { g.removeAttribute("aria-invalid"); });
+    ozetHata.hidden = true;
+    temizle(ozetHata);
+  }
+
+  function hatalariGoster(liste, gecmisSatirlari) {
+    var ozetMaddeleri = [];
+    liste.forEach(function (h) {
+      var loc = (h.loc || []).filter(function (x) { return x !== "body"; });
+      var alan = loc[0];
+      var mesaj = turkceHata(h);
+      var hedefGirdi = null;
+      var hataP = null;
+      var etiket = ALAN_ADLARI[alan] || "Form";
+
+      if (alan === "gecmis_ilaclar" && typeof loc[1] === "number" && gecmisSatirlari[loc[1]]) {
+        var satir = gecmisSatirlari[loc[1]];
+        var alt = loc[2];
+        hedefGirdi = satir.querySelector('[data-rol="' + (alt || "ilac_adi") + '"]');
+        hataP = satir.querySelector('[data-rol="hata"]');
+        etiket = ALAN_ADLARI.gecmis_ilaclar + " " + (loc[1] + 1) + ". satır – " + (ALAN_ADLARI[alt] || "değer");
+      } else if (alan && document.getElementById(alan)) {
+        hedefGirdi = document.getElementById(alan);
+        hataP = document.getElementById("hata-" + alan);
+      } else if (alan === "gecmis_ilaclar") {
+        hataP = document.getElementById("hata-gecmis_ilaclar");
+      }
+
+      if (hataP) hataP.textContent = hataP.textContent ? hataP.textContent + " " + mesaj : mesaj;
+      if (hedefGirdi) hedefGirdi.setAttribute("aria-invalid", "true");
+      ozetMaddeleri.push({ etiket: etiket, mesaj: mesaj, hedef: hedefGirdi });
+    });
+
+    temizle(ozetHata);
+    ozetHata.appendChild(el("h3", null, "Lütfen işaretli alanları düzeltin"));
+    var ul = el("ul");
+    ozetMaddeleri.forEach(function (m) {
+      var li = el("li");
+      if (m.hedef) {
+        var a = el("a", null, m.etiket);
+        a.href = "#" + m.hedef.id;
+        a.addEventListener("click", function (e) { e.preventDefault(); m.hedef.focus(); });
+        li.appendChild(a);
+        li.appendChild(document.createTextNode(": " + m.mesaj));
+      } else {
+        li.textContent = m.etiket + ": " + m.mesaj;
+      }
+      ul.appendChild(li);
+    });
+    ozetHata.appendChild(ul);
+    ozetHata.hidden = false;
+    ozetHata.focus();
+  }
+
+  function mesajGoster(baslik, aciklama) {
+    temizle(sonucKutusu);
+    var k = el("div", "mesaj-kutu");
+    k.setAttribute("role", "alert");
+    k.appendChild(el("strong", null, baslik));
+    if (aciklama) k.appendChild(el("p", null, aciklama));
+    sonucKutusu.appendChild(k);
+  }
+
+  // ------------------------------------------------------------ Sonuç çizimi
+  function rozet(durum) {
+    var m = DURUM[durum] || { etiket: durum, ikon: "?", sinif: "" };
+    var r = el("span", "rozet " + m.sinif);
+    var ikon = el("span", null, m.ikon);
+    ikon.setAttribute("aria-hidden", "true");
+    r.appendChild(ikon);
+    r.appendChild(document.createTextNode(m.etiket));
+    return r;
+  }
+
+  function sonucuCiz(v) {
+    temizle(sonucKutusu);
+    var m = DURUM[v.genel_durum] || DURUM.UYARI;
+
+    // Genel durum kartı
+    var kart = el("div", "genel-kart " + m.sinif);
+    var baslik = el("div", "baslik");
+    var ikon = el("span", "ikon");
+    ikon.setAttribute("aria-hidden", "true");
+    ikon.appendChild(el("span", null, m.ikon));
+    baslik.appendChild(ikon);
+    var adi = el("span", "durum-adi", m.etiket);
+    baslik.appendChild(el("span", "gorunmez", "Genel durum: "));
+    baslik.appendChild(adi);
+    kart.appendChild(baslik);
+
+    var dl = el("dl");
+    [["Risk seviyesi", RISK[v.risk_seviyesi] || v.risk_seviyesi],
+     ["İlaç grubu", v.ilac_grubu || "Tanımlı grupla eşleşmedi"]].forEach(function (s) {
+      dl.appendChild(el("dt", null, s[0]));
+      dl.appendChild(el("dd", null, s[1]));
+    });
+    kart.appendChild(dl);
+    kart.appendChild(el("p", "ozet", v.ozet));
+    sonucKutusu.appendChild(kart);
+
+    // Kural sonuçları: KESINTI_RISKI > UYARI > UYGUN (aynı durumda sunucu sırası korunur)
+    var kurallar = (v.kural_sonuclari || []).map(function (k, i) { return { k: k, i: i }; });
+    kurallar.sort(function (a, b) {
+      var sa = (DURUM[a.k.durum] || { sira: 9 }).sira;
+      var sb = (DURUM[b.k.durum] || { sira: 9 }).sira;
+      return sa - sb || a.i - b.i;
+    });
+    sonucKutusu.appendChild(el("h3", "alt-baslik", "Kural sonuçları (" + kurallar.length + ")"));
+    var ul = el("ul", "kurallar");
+    kurallar.forEach(function (x) {
+      var k = x.k;
+      var li = el("li", "kural " + ((DURUM[k.durum] || {}).kural || ""));
+      var ust = el("div", "ust-satir");
+      ust.appendChild(rozet(k.durum));
+      ust.appendChild(el("h4", null, k.kural_adi));
+      ust.appendChild(el("span", "kod", k.kural_kodu));
+      li.appendChild(ust);
+      li.appendChild(el("p", null, k.mesaj));
+      if (k.onerilen_aksiyon) {
+        var p = el("p", "aksiyon");
+        p.appendChild(el("strong", null, "Önerilen: "));
+        p.appendChild(document.createTextNode(k.onerilen_aksiyon));
+        li.appendChild(p);
+      }
+      ul.appendChild(li);
+    });
+    sonucKutusu.appendChild(ul);
+
+    // Klinik değerler
+    sonucKutusu.appendChild(el("h3", "alt-baslik", "Rapordan çıkarılan klinik değerler"));
+    var tablo = el("table");
+    var thead = el("thead");
+    var tr = el("tr");
+    var th1 = el("th", null, "Parametre"); th1.scope = "col";
+    var th2 = el("th", null, "Değer"); th2.scope = "col";
+    tr.appendChild(th1); tr.appendChild(th2);
+    thead.appendChild(tr);
+    tablo.appendChild(thead);
+    var tbody = el("tbody");
+    Object.keys(v.cikarilan_klinik_degerler || {}).forEach(function (ad) {
+      var deger = v.cikarilan_klinik_degerler[ad];
+      var satir = el("tr");
+      var th = el("th", null, ad); th.scope = "row";
+      satir.appendChild(th);
+      if (deger === null || deger === undefined) {
+        var tdYok = el("td", "yok", "—");
+        tdYok.setAttribute("aria-label", "bulunamadı");
+        satir.appendChild(tdYok);
+      } else {
+        satir.appendChild(el("td", "sayi", SAYI_BICIMI.format(deger)));
+      }
+      tbody.appendChild(satir);
+    });
+    tablo.appendChild(tbody);
+    sonucKutusu.appendChild(tablo);
+  }
+
+  // -------------------------------------------------------------- İstekler
+  function zamanAsimliFetch(url, secenek) {
+    var kontrol = new AbortController();
+    var zamanlayici = setTimeout(function () { kontrol.abort(); }, ZAMAN_ASIMI_MS);
+    secenek = secenek || {};
+    secenek.signal = kontrol.signal;
+    secenek.cache = "no-store";
+    return fetch(url, secenek).finally(function () { clearTimeout(zamanlayici); });
+  }
+
+  function agHatasiMesaji(hata) {
+    if (hata && hata.name === "AbortError") {
+      return ["İstek zaman aşımına uğradı.", "Sunucu " + (ZAMAN_ASIMI_MS / 1000) + " saniye içinde yanıt vermedi. Lütfen tekrar deneyin."];
+    }
+    return ["Sunucuya ulaşılamadı.", "SUTGuard AI servisinin çalıştığından ve ağ bağlantınızdan emin olup tekrar deneyin."];
+  }
+
+  function yukleniyor(acik) {
+    analizDugmesi.disabled = acik;
+    analizDugmesi.textContent = acik ? "Analiz ediliyor..." : "Analiz et";
+    sonucBolumu.setAttribute("aria-busy", acik ? "true" : "false");
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (analizDugmesi.disabled) return;
+    hatalariTemizle();
+    var olusan = yukOlustur();
+    yukleniyor(true);
+
+    zamanAsimliFetch(API_ANALIZ, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(olusan.yuk)
+    }).then(function (yanit) {
+      return yanit.json().catch(function () { return null; }).then(function (govde) {
+        if (yanit.ok && govde) {
+          sonucuCiz(govde);
+          sonucBaslik.focus();
+        } else if (yanit.status === 422 && govde && Array.isArray(govde.detail)) {
+          mesajGoster("Form hatalı.", "Lütfen formdaki işaretli alanları düzeltin.");
+          hatalariGoster(govde.detail, olusan.gecmisSatirlari);
+        } else {
+          var detay = govde && typeof govde.detail === "string" ? govde.detail : "Beklenmeyen bir yanıt alındı.";
+          mesajGoster("Analiz tamamlanamadı (HTTP " + yanit.status + ").", detay);
+        }
+      });
+    }).catch(function (hata) {
+      var m = agHatasiMesaji(hata);
+      mesajGoster(m[0], m[1]);
+    }).finally(function () {
+      yukleniyor(false);
+    });
+  });
+
+  // ----------------------------------------------------------- ICD yardımcısı
+  // Yıldızlı kodlar için ayrı not gösterilmez: ICD kuralı yıldızlı kaydı UYGUN sayar
+  // (hekimler yalnızca kodu girer). API'nin "yildizli" alanı yine döner, arayüz kullanmaz.
+  function icdBilgiYaz(sinif, metin) {
+    temizle(icdBilgi);
+    icdBilgi.className = "icd-bilgi " + (sinif || "");
+    if (metin) icdBilgi.appendChild(document.createTextNode(metin));
+  }
+
+  function icdSorgula() {
+    var kod = icdGirdi.value.trim();
+    var istekNo = ++icdIstekNo;
+    if (kod === "") { icdBilgiYaz("", ""); return; }
+    icdBilgiYaz("bekliyor", "Sorgulanıyor…");
+    zamanAsimliFetch(API_ICD + encodeURIComponent(kod), { headers: { "Accept": "application/json" } })
+      .then(function (yanit) {
+        return yanit.json().catch(function () { return null; }).then(function (govde) {
+          if (istekNo !== icdIstekNo) return; // daha yeni bir sorgu var
+          if (yanit.ok && govde) {
+            icdBilgiYaz("tamam", "✓ " + govde.kod + " – " + govde.aciklama);
+          } else if (yanit.status === 404) {
+            icdBilgiYaz("yok", "✕ " + (govde && govde.detail ? govde.detail : "Kod ICD-10 listesinde bulunamadı."));
+          } else {
+            icdBilgiYaz("bekliyor", "Kod şu an doğrulanamadı (HTTP " + yanit.status + ").");
+          }
+        });
+      })
+      .catch(function () {
+        if (istekNo !== icdIstekNo) return;
+        icdBilgiYaz("bekliyor", "Kod doğrulanamadı: sunucuya ulaşılamıyor.");
+      });
+  }
+  icdGirdi.addEventListener("blur", icdSorgula);
+
+  // ------------------------------------------------------ Hasta kodu (sentetik)
+  function hastaBilgiYaz(sinif, metin) {
+    hastaBilgi.className = "icd-bilgi " + (sinif || "");
+    hastaBilgi.textContent = metin || "";
+  }
+
+  function veritabaniSatirlariniKaldir() {
+    gecmisKap.querySelectorAll('.gecmis-satir[data-kaynak="veritabani"]').forEach(function (s) { s.remove(); });
+    gecmisDurumunuGuncelle();
+  }
+
+  function elleSatirVarMi() {
+    return Array.prototype.some.call(gecmisKap.querySelectorAll(".gecmis-satir"), function (s) {
+      if (s.getAttribute("data-kaynak") !== "elle") return false;
+      return s.querySelector('[data-rol="ilac_adi"]').value.trim() !== "" ||
+             s.querySelector('[data-rol="kullanim_gun"]').value.trim() !== "";
+    });
+  }
+
+  function hastaGecmisiGetir() {
+    var kod = hastaGirdi.value.trim();
+    var istekNo = ++hastaIstekNo;
+    if (kod === "") { veritabaniSatirlariniKaldir(); hastaBilgiYaz("", ""); return; }
+    hastaBilgiYaz("bekliyor", "Hasta geçmişi sorgulanıyor…");
+    zamanAsimliFetch(API_HASTA + encodeURIComponent(kod) + "/gecmis", { headers: { "Accept": "application/json" } })
+      .then(function (yanit) {
+        return yanit.json().catch(function () { return null; }).then(function (govde) {
+          if (istekNo !== hastaIstekNo) return;
+          if (yanit.ok && govde) {
+            if (elleSatirVarMi()) {
+              hastaBilgiYaz("bekliyor", "Hasta bulundu, ancak elle girdiğiniz geçmiş ilaçlar korunuyor ve analizde öncelikli kullanılacak.");
+              return;
+            }
+            veritabaniSatirlariniKaldir();
+            (govde.gecmis_ilaclar || []).forEach(function (k) { gecmisSatirEkle(k, false, "veritabani"); });
+            var n = (govde.gecmis_ilaclar || []).length;
+            hastaBilgiYaz("tamam", "✓ " + govde.hasta_kodu + ": " + (n ? n + " ilaç kaydı veritabanından getirildi." : "veritabanında ilaç kaydı yok."));
+          } else if (yanit.status === 404) {
+            veritabaniSatirlariniKaldir();
+            hastaBilgiYaz("yok", "✕ " + (govde && govde.detail ? govde.detail : "Sentetik hasta kaydı bulunamadı."));
+          } else if (yanit.status === 422) {
+            hastaBilgiYaz("yok", "✕ Takma kod biçiminde girin (örn. HASTA-0001).");
+          } else if (yanit.status === 503) {
+            hastaBilgiYaz("bekliyor", (govde && govde.detail ? govde.detail : "Veritabanı kullanılamıyor.") + " Geçmiş ilaçları elle girebilirsiniz.");
+          } else {
+            hastaBilgiYaz("bekliyor", "Hasta geçmişi alınamadı (HTTP " + yanit.status + ").");
+          }
+        });
+      })
+      .catch(function () {
+        if (istekNo !== hastaIstekNo) return;
+        hastaBilgiYaz("bekliyor", "Hasta geçmişi alınamadı: sunucuya ulaşılamıyor.");
+      });
+  }
+  hastaGirdi.addEventListener("change", hastaGecmisiGetir);
+
+  // ------------------------------------------------------- Örnek / temizle
+  function formuSifirla() {
+    form.reset();
+    temizle(gecmisKap);
+    gecmisDurumunuGuncelle();
+    hatalariTemizle();
+    icdIstekNo++;
+    icdBilgiYaz("", "");
+    hastaIstekNo++;
+    hastaBilgiYaz("", "");
+    temizle(sonucKutusu);
+    var p = el("p", "bos-durum");
+    p.appendChild(document.createTextNode("Reçete bilgilerini girip "));
+    p.appendChild(el("strong", null, "Analiz et"));
+    p.appendChild(document.createTextNode(" düğmesine basın."));
+    sonucKutusu.appendChild(p);
+  }
+
+  function ornekYukle(ad) {
+    var o = ORNEKLER[ad];
+    if (!o) return;
+    formuSifirla();
+    var g = o.girdi;
+    METIN_ALANLARI.forEach(function (alan) {
+      if (g[alan] !== undefined && g[alan] !== null) document.getElementById(alan).value = String(g[alan]);
+    });
+    Object.keys(o.tarih_gun_once || {}).forEach(function (alan) {
+      document.getElementById(alan).value = bugundenOnce(o.tarih_gun_once[alan]);
+    });
+    (g.gecmis_ilaclar || []).forEach(function (k) { gecmisSatirEkle(k, false); });
+    icdSorgula();
+    analizDugmesi.focus();
+  }
+
+  document.querySelectorAll("[data-ornek]").forEach(function (b) {
+    b.addEventListener("click", function () { ornekYukle(b.getAttribute("data-ornek")); });
+  });
+  document.getElementById("temizle").addEventListener("click", function () {
+    formuSifirla();
+    document.getElementById("ilac_adi").focus();
+  });
+
+  // ------------------------------------------------- Anonim istatistik (isteğe bağlı)
+  var API_ISTATISTIK = "/api/v1/istatistik/ozet?gun=";
+  var istatistikKap = document.getElementById("istatistik-kap");
+  var istatistikBolumu = document.getElementById("istatistik-bolumu");
+  var istatistikIcerik = document.getElementById("istatistik-icerik");
+  var istatistikGun = document.getElementById("istatistik-gun");
+  var istatistikIstekNo = 0;
+
+  function sayiHucresi(sayi) {
+    var td = el("td", "sayi", typeof sayi === "number" ? SAYI_BICIMI.format(sayi) : String(sayi));
+    if (sayi === "<5") td.setAttribute("aria-label", "5'ten az");
+    return td;
+  }
+
+  function istatistikTablosu(baslik, sutunlar, satirlar) {
+    var kap = el("div");
+    kap.appendChild(el("h3", "alt-baslik", baslik));
+    if (!satirlar.length) { kap.appendChild(el("p", "bos-durum", "Bu dönemde kayıt yok.")); return kap; }
+    var tablo = el("table");
+    var tr = el("tr");
+    sutunlar.forEach(function (s) { var th = el("th", null, s); th.scope = "col"; tr.appendChild(th); });
+    var thead = el("thead"); thead.appendChild(tr); tablo.appendChild(thead);
+    var tbody = el("tbody");
+    satirlar.forEach(function (hucreler) {
+      var satir = el("tr");
+      hucreler.forEach(function (h) { satir.appendChild(h); });
+      tbody.appendChild(satir);
+    });
+    tablo.appendChild(tbody);
+    kap.appendChild(tablo);
+    return kap;
+  }
+
+  function rozetHucresi(durum) { var td = el("td"); td.appendChild(rozet(durum)); return td; }
+
+  function istatistikCiz(v) {
+    temizle(istatistikIcerik);
+    istatistikIcerik.appendChild(el("p", "ipucu", v.baslangic + " – " + v.bitis + " (" + v.gun + " gün)"));
+    var izgara = el("div", "istatistik-izgara");
+    izgara.appendChild(istatistikTablosu("Genel durum dağılımı", ["Durum", "Analiz"],
+      (v.genel_durum_dagilimi || []).map(function (g) { return [rozetHucresi(g.genel_durum), sayiHucresi(g.sayi)]; })));
+    izgara.appendChild(istatistikTablosu("Kural sonuçları", ["Kural kodu", "Durum", "Sayı"],
+      (v.kurallar || []).map(function (k) {
+        var kod = el("td", null, k.kural_kodu);
+        kod.style.fontFamily = "ui-monospace, Consolas, monospace";
+        return [kod, rozetHucresi(k.durum), sayiHucresi(k.sayi)];
+      })));
+    istatistikIcerik.appendChild(izgara);
+  }
+
+  // Sunucuda istatistik kapalıysa (404/503/ağ hatası) bölüm gizli kalır.
+  function istatistikYukle() {
+    var istekNo = ++istatistikIstekNo;
+    zamanAsimliFetch(API_ISTATISTIK + encodeURIComponent(istatistikGun.value), { headers: { "Accept": "application/json" } })
+      .then(function (yanit) {
+        return yanit.json().catch(function () { return null; }).then(function (govde) {
+          if (istekNo !== istatistikIstekNo) return;
+          if (yanit.ok && govde) {
+            istatistikKap.hidden = false;
+            istatistikCiz(govde);
+          } else if (!istatistikKap.hidden) {
+            temizle(istatistikIcerik);
+            istatistikIcerik.appendChild(el("p", "bos-durum", "İstatistik şu an alınamadı (HTTP " + yanit.status + ")."));
+          }
+        });
+      })
+      .catch(function () {
+        if (istekNo !== istatistikIstekNo || istatistikKap.hidden) return;
+        temizle(istatistikIcerik);
+        istatistikIcerik.appendChild(el("p", "bos-durum", "İstatistik alınamadı: sunucuya ulaşılamıyor."));
+      });
+  }
+
+  document.getElementById("istatistik-yenile").addEventListener("click", istatistikYukle);
+  istatistikGun.addEventListener("change", istatistikYukle);
+  istatistikBolumu.addEventListener("toggle", function () { if (istatistikBolumu.open) istatistikYukle(); });
+  form.addEventListener("submit", function () {
+    // Analizden sonra açık bölümü tazele (kayıt arka planda yapıldığı için kısa gecikmeyle)
+    if (istatistikBolumu.open) setTimeout(istatistikYukle, 800);
+  });
+
+  gecmisDurumunuGuncelle();
+  istatistikYukle();
+})();
+</script>
+</body>
+</html>

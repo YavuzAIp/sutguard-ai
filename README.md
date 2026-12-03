@@ -1,0 +1,178 @@
+# SUTGuard AI
+
+Serbest eczaneler için SUT (Sağlık Uygulama Tebliği) uyumluluk **karar destek** servisi.
+Reçete/rapor bilgisini alır; ICD-10 kodu, ilaç-tanı uyumu, hekim branşı, doz/süre,
+laboratuvar eşikleri, tahlil geçerliliği ve önceki ilaç şartı gibi kuralları denetleyip
+`UYGUN` / `UYARI` / `KESINTI_RISKI` sonucu döndürür.
+
+> ## ⚠️ Sınırlar
+>
+> **Kurallar örnek/doğrulanmamış değerlerdir, SUT'un resmi yorumu değildir; karar destek aracıdır.**
+>
+> - `sut_rules.json` içindeki ilaç grupları, eşikler ve süreler geliştirme amaçlı örneklerdir;
+>   güncel SUT metni ve ek listeleriyle karşılaştırılıp doğrulanmadan gerçek reçete
+>   kararında kullanılmamalıdır.
+> - Nihai SUT yorumu eczacıya ve SGK mevzuatına aittir.
+> - `icd10_kodlari.csv` bir PDF'ten otomatik dönüştürülmüştür; dönüşüm hataları içerebilir
+>   (yüklemede atlanan kayıtlar `GET /` yanıtındaki `atlanan_kayit_sayisi` alanında görünür).
+> - Klinik değerler rapor metninden kural tabanlı (regex) okunur; olağan dışı yazımlar
+>   kaçırılabilir veya yanlış okunabilir. Sonuçtaki "çıkarılan klinik değerler" tablosunu
+>   her zaman rapor metniyle karşılaştırın.
+> - İstatistik küçük hücreleri maskeler ve dönem seçimini sınırlar, ancak art arda günlerde
+>   alınan özetlerin farkı tek günün sayılarını ortaya çıkarabilir; gerçek hasta verisiyle
+>   kullanılmadan önce ayrıca değerlendirilmelidir.
+
+## Kurulum
+
+Python 3.14 ile test edilmiştir (daha eski sürümler denenmedi).
+
+```bash
+python -m venv .venv
+# Windows:  .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Proje klasöründe `icd10_kodlari.csv` ve `sut_rules.json` bulunmalıdır; biri eksikse servis
+açılışta hata verir.
+
+## Çalıştırma
+
+```bash
+uvicorn main:app --reload
+```
+
+Varsayılan adres `127.0.0.1:8000` üzerinde:
+
+| Adres | Açıklama |
+|---|---|
+| `/arayuz` | Eczacı arayüzü (tek sayfa, harici kaynak kullanmaz, çevrimdışı çalışır) |
+| `/docs` | Swagger / OpenAPI dokümantasyonu |
+| `/` | Sağlık kontrolü (JSON): yüklenen ICD sayısı, atlanan kayıt, kural versiyonu |
+| `POST /api/v1/recete-analiz` | Reçete analizi |
+| `GET /api/v1/icd/{kod}` | ICD-10 kod doğrulama (`kod`, `aciklama`, `yildizli`) |
+
+Not: `/docs` sayfasının kendisi Swagger dosyalarını internetten yükler; kısıtlı ağda
+açılmayabilir. `/arayuz` bundan etkilenmez.
+
+## Veritabanı (isteğe bağlı, YALNIZCA SENTETİK VERİ)
+
+Veritabanı zorunlu değildir: `DATABASE_URL` tanımlı değilse uygulama veritabanısız çalışır.
+Gerçek hasta verisi bu veritabanına girmemelidir; hasta kodları takma koddur (`HASTA-0001`)
+ve T.C. sütunu yalnızca `0` ile başlayan (geçerli olamayan) sahte değer kabul eder.
+
+```bash
+# Bağlantı adresi yalnızca ortam değişkeninden okunur; koda veya depoya yazmayın.
+# Windows PowerShell:  $env:DATABASE_URL = "postgresql://KULLANICI:ŞİFRE@SUNUCU:5432/VERITABANI"
+python db_init.py          # patients, medical_reports, prescriptions tablolarını oluşturur
+python seed_sentetik.py    # 30 sentetik hasta (random.seed(42)); --sifirla ile yeniden yükler
+```
+
+- `ReceteGirdi.hasta_kodu` verilirse ve `gecmis_ilaclar` boşsa geçmiş veritabanından doldurulur;
+  istekte elle gelen `gecmis_ilaclar` her zaman önceliklidir.
+- `GET /api/v1/hasta/{kod}/gecmis` yalnızca `is_synthetic = true` hastaları döndürür.
+- Şema: `schema.sql` (özgün şemadan yapılan değişiklikler dosyanın başında listelenir).
+
+### Anonim kesinti istatistiği (varsayılan KAPALI)
+
+`ISTATISTIK_AKTIF=1` **ve** `DATABASE_URL` tanımlıysa her analizden sonra yalnızca şu alanlar
+günlük sayaçlara eklenir: gün (saatsiz), ilaç grubu kodu, genel durum, kural kodu, kural durumu.
+Rapor metni, hasta kodu, ilaç adı, branş, tahlil tarihi, doz, lab değerleri, tam ICD kodu,
+IP ve istek başlıkları kaydedilmez. Kayıt hatası analiz yanıtını etkilemez.
+
+- `GET /api/v1/istatistik/ozet?gun=30`: kural/durum sayıları ve genel durum dağılımı;
+  5'ten az olan sayılar `"<5"` olarak gösterilir. Kapalıyken 404 döner.
+- Tablolar (`stats_daily_outcomes`, `stats_daily_rules`) `python db_init.py` ile oluşturulur;
+  mevcut bir veritabanında özelliği açmadan önce `db_init.py`'yi yeniden çalıştırın.
+
+## Testler
+
+```bash
+pytest -v
+# Kapsam raporu:
+pytest --cov=rule_engine --cov=nlp_engine --cov=main --cov-report=term-missing
+```
+
+Testler gerçek ICD CSV'sine bağlı değildir (geçici sahte CSV kullanılır) ve tarih
+sabitlendiği için zamana bağlı değildir.
+
+## Proje yapısı
+
+```
+main.py               FastAPI uygulaması ve endpoint'ler
+rule_engine.py        SUT kural motoru: ICD yükleme/sorgulama ve kural kontrolleri
+nlp_engine.py         Rapor metninden klinik değerleri (HbA1c, GFR, ALT, AST, CRP, kreatinin, LDL) çıkarır
+schemas.py            Pydantic istek/yanıt şemaları
+db.py                 İsteğe bağlı veritabanı: SQLAlchemy modelleri ve HastaDeposu (repository)
+db_init.py            Veritabanı tablolarını oluşturur (DATABASE_URL gerekir)
+istatistik.py         Anonim kural istatistiği: kayıt (sayaç) ve maskeli özet
+seed_sentetik.py      30 sentetik hasta ve ilaç geçmişi yükler (yer tutucu veri)
+schema.sql            PostgreSQL şeması (db.py ile birebir; elle kurulum/inceleme için)
+sut_rules.json        İlaç grupları ve kural parametreleri (eşikler, süreler, izinli tanı/branşlar)
+resmi_tatiller.json   Reçete geçerlilik hesabında atlanacak resmi tatiller (başlangıçta boş)
+icd10_kodlari.csv     ICD-10 kod listesi (PDF'ten dönüştürülmüş)
+convert_icd.py        ICD10_Codes_Table.pdf -> icd10_kodlari.csv dönüştürme betiği
+ICD10_Codes_Table.pdf Kaynak ICD-10 tablosu
+static/arayuz.html    Eczacı web arayüzü (saf HTML + CSS + JS)
+requirements.txt      Python bağımlılıkları
+pytest.ini            Pytest ayarları
+tests/conftest.py     Ortak fixture'lar (sahte CSV, sabit tarih)
+tests/test_api.py     Endpoint ve arayüz testleri
+tests/test_rule_engine.py  Kural motoru testleri
+tests/test_nlp_engine.py   Klinik değer çıkarma testleri
+tests/test_recete_kurallari.py  Reçete geçerliliği, doz şeması, rapor ve LDL kuralları
+tests/test_db.py      Veritabanı testleri (SQLite bellek içi; PostgreSQL gerekmez)
+tests/test_istatistik.py   Anonim istatistik testleri (izinli sütunlar, maskeleme, hata yutma)
+```
+
+## Kural parametreleri
+
+Eşik değerleri, gün sayıları, izinli ICD önekleri ve hekim branşları kodda değil
+**`sut_rules.json`** dosyasındadır; güncel değerler için o dosyaya bakın.
+
+### Eczacı beyanına dayanan kurallar (SUT ile doğrulanmadı)
+
+Aşağıdaki kurallar bir eczacının aktardığı uygulamaya dayanır. JSON'da ve kural mesajlarında
+"eczacı beyanı, SUT ile doğrulanmadı" notuyla işaretlidir.
+
+- **Reçete geçerliliği (`RECETE_GECERLILIK`):** Teslim, reçete tarihinden sonraki
+  `recete_gecerlilik_is_gunu` iş günü içinde olmalı; son gün dahildir. İş günü = hafta içi ve
+  `resmi_tatiller.json` dışındaki günler. Teslim reçeteden önceyse tarih hatası (kesinti riski);
+  tarihlerden biri yoksa uyarı.
+  - **Sayım başlangıcı eczacıyla doğrulanacak:** `gun_sayimi_baslangici: "ertesi_gun"` reçete
+    gününü saymaz; `"ayni_gun"` reçete gününü (iş günüyse) de sayar.
+  - `resmi_tatiller.json` başlangıçta boş listedir (`[]`); biçim `["2026-10-29", ...]`. Boşken
+    mesajda "resmi tatil listesi tanımlı değil, yalnızca hafta sonu hariç tutuldu" yazar.
+- **Grup düzeyi doz ve reçete süresi kontrolleri devre dışı:** `max_daily_dose` ve
+  `max_prescription_days` alanları JSON'da duruyor ama okunmuyor (doz ilacın gücüne göre
+  değişiyor; reçete süresi iş günü kuralıyla sınırlı).
+- **Rapor gerekliliği (`RAPOR_GEREKLI`):** `rapor_gerekli: true` olan grupta (şimdilik statin)
+  `rapor_var=false` kesinti riski, belirtilmemişse uyarı.
+- **LDL (statin, `LAB_LDL`):** Yalnızca varlık kontrolü, eşik yok. Rapor metni var ama LDL
+  yoksa kesinti riski, rapor metni hiç yoksa uyarı.
+- **Yıldızlı ICD kodları:** Hekimler yalnızca kodu girdiği için yıldızlı kayıtla eşleşme artık
+  UYGUN; yıldız yalnızca bilgi olarak mesajda geçer.
+
+### Doz şeması varsayımı (`DOZ_SEMASI`, `RAPOR_DOZ`)
+
+`doz_semasi` ve `rapor_gunluk_doz` aynı çeviriyle günlük tablet sayısına dönüştürülür:
+
+| Yazım | Anlamı | Günlük tablet | Geçerli alan |
+|---|---|---|---|
+| `2`, `1,5` (düz sayı) | doğrudan günlük tablet | 2 / 1,5 | yalnızca `rapor_gunluk_doz` |
+| `3*1`, `3x1`, `3 x 1` | günde 3 kez 1 tablet | 3 | ikisi de |
+| `2*0,5` | günde 2 kez yarım tablet | 1 | ikisi de |
+| `2*1000 mg` (ilaç adı "Metformin 1000 mg") | günde 2 kez 1000 mg; tablet gücü ilaç adındaki mg | 2 | ikisi de |
+
+- Çevrilemeyen yazım (biçim dışı, sıfır, ilaç adında mg yok ya da birden fazla farklı mg)
+  uyarı verir: `doz_semasi` için `DOZ_SEMASI`, `rapor_gunluk_doz` için `RAPOR_DOZ` kuralı.
+- `doz_semasi` yoksa reçetedeki günlük tablet olarak eskisi gibi `gunluk_doz` kullanılır;
+  ikisi de verilip tutarsızsa uyarı.
+- Reçetedeki günlük tablet rapordaki dozu aşarsa kesinti riski ("rapora göre olmayan doz").
+- `rapor_gunluk_doz` JSON'da sayı olarak da gönderilebilir (geriye uyumluluk); sıfır ve negatif
+  değerler 422 ile reddedilir.
+
+### Tahlil geçerliliği
+
+`required_lab_tests` içinde `validity_days` varsa süre gün olarak, yoksa `validity_months`
+(takvim ayı) olarak hesaplanır. Referans tarih `recete_tarihi`, yoksa bugündür.
