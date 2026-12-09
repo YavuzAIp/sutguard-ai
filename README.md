@@ -30,8 +30,13 @@ Python 3.14 ile test edilmiştir (daha eski sürümler denenmedi).
 python -m venv .venv
 # Windows:  .venv\Scripts\activate
 # Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt        # yalnızca servisi çalıştırmak için
+pip install -r requirements-dev.txt    # geliştirme/test (requirements.txt'i de kurar)
 ```
+
+- `requirements.txt`: yalnızca çalışma bağımlılıkları (FastAPI, Uvicorn, Pydantic, SQLAlchemy, psycopg2).
+- `requirements-dev.txt`: `-r requirements.txt` + pytest, pytest-cov, httpx ve `convert_icd.py`
+  için pdfplumber, pandas.
 
 Proje klasöründe `icd10_kodlari.csv` ve `sut_rules.json` bulunmalıdır; biri eksikse servis
 açılışta hata verir.
@@ -51,6 +56,9 @@ Varsayılan adres `127.0.0.1:8000` üzerinde:
 | `/` | Sağlık kontrolü (JSON): yüklenen ICD sayısı, atlanan kayıt, kural versiyonu |
 | `POST /api/v1/recete-analiz` | Reçete analizi |
 | `GET /api/v1/icd/{kod}` | ICD-10 kod doğrulama (`kod`, `aciklama`, `yildizli`) |
+
+Arayüzdeki **"Uygun örnek"** artık genel sonuç olarak tek bir `UYARI` verir: tanımlı
+kontroller uygun; tanım eksik olanlar tek uyarıda ("Kontrol Kapsamı") toplanır.
 
 Not: `/docs` sayfasının kendisi Swagger dosyalarını internetten yükler; kısıtlı ağda
 açılmayabilir. `/arayuz` bundan etkilenmez.
@@ -88,6 +96,7 @@ IP ve istek başlıkları kaydedilmez. Kayıt hatası analiz yanıtını etkilem
 ## Testler
 
 ```bash
+pip install -r requirements-dev.txt
 pytest -v
 # Kapsam raporu:
 pytest --cov=rule_engine --cov=nlp_engine --cov=main --cov-report=term-missing
@@ -112,10 +121,12 @@ sut_rules.json        İlaç grupları ve kural parametreleri (eşikler, sürele
 resmi_tatiller.json   Reçete geçerlilik hesabında atlanacak resmi tatiller (başlangıçta boş)
 ilac_kurallari.json   İlaç bazlı kurallar (doz, kutu, tanı, branş, rapor) ve yasaklı tanı kodları
 icd10_kodlari.csv     ICD-10 kod listesi (PDF'ten dönüştürülmüş)
-convert_icd.py        ICD10_Codes_Table.pdf -> icd10_kodlari.csv dönüştürme betiği
+convert_icd.py        Tek seferlik betik: ICD10_Codes_Table.pdf -> icd10_kodlari.csv (servis kullanmaz;
+                      pdfplumber/pandas gerekir, requirements-dev.txt)
 ICD10_Codes_Table.pdf Kaynak ICD-10 tablosu
 static/arayuz.html    Eczacı web arayüzü (saf HTML + CSS + JS)
-requirements.txt      Python bağımlılıkları
+requirements.txt      Çalışma bağımlılıkları
+requirements-dev.txt  Geliştirme/test bağımlılıkları (-r requirements.txt dahil)
 pytest.ini            Pytest ayarları
 tests/conftest.py     Ortak fixture'lar (sahte CSV, sabit tarih)
 tests/test_api.py     Endpoint ve arayüz testleri
@@ -140,6 +151,10 @@ Eşik değerleri, gün sayıları, izinli ICD önekleri ve hekim branşları kod
   `ihlal_durumu: "UYARI"` kullanılır: eşik altı değer kesinti değil uyarı verir ve mesajda
   "bu eşik SUT metninde doğrulanmadı" yazar. `ihlal_durumu` verilmeyen eşik testleri
   `KESINTI_RISKI` üretir; statin LDL varlık kuralı kesinti riski olarak kalır.
+- **HbA1c değeri şart değil (`deger_zorunlu: false`):** SUT 4.2.38'e göre metformin için HbA1c
+  ya da rapor şartı yoktur (doğrulanacak). Rapor metninde HbA1c yoksa `LAB_HBA1C` kartı
+  üretilmez ve kontrol kapsamı uyarısına da yazılmaz. Değer varsa eşik altı ve geçerlilik
+  aşımı eskisi gibi uyarı verir. Alanı verilmeyen testlerde (CRP gibi) değer yoksa uyarı sürer.
 - **Grup B önceki ilaç şartı yer tutucudur:** Gerçek şart tanıya göre en az 3 farklı DMARD
   (biri metotreksat) ya da 3 NSAİ'dir ve henüz uygulanmamıştır.
 - **Antidiyabetik branş kısıtı:** SUT 4.2.38 (1)'e göre metformin, sülfonilüre, alfa
@@ -208,12 +223,31 @@ beyanıdır, SUT ile doğrulanmadı.
 - **Eşleşme:** `anahtar_kelimeler`'den biri ilaç adında geçmeli ve tanımda `guc_mg` varsa ilaç
   adındaki mg değeri ona eşit olmalı (örn. "Glifor 1000 mg"). Gücü yazılmamış ya da tanımda
   olmayan bir güç ("Glifor 850 mg") eşleşmez.
-- **Tanımı olmayan ilaç:** Grup kurallarıyla değerlendirilmeye devam eder ve ek bir
-  `ILAC_BAZLI_TANIM` uyarısı ("ilaç bazlı tanım yok") alır.
 - **Kontroller:** `MAX_GUNLUK_DOZ` (`max_gunluk_tablet`), `KUTU_ADEDI` (`kutu_secenekleri`,
   istekteki `kutu_adedi` ile), `ILAC_ICD` (`izinli_icd_onekleri`), `ILAC_BRANS`
-  (`izinli_branslar`), `ILAC_RAPOR` (`rapor_gerekli`). Alan `null` ise o kontrol uyarı verir.
-  `izinli_branslar` için özel değer `"TUM_HEKIMLER"` (liste değil, tek başına): branş kısıtı
+  (`izinli_branslar`), `ILAC_RAPOR` (`rapor_gerekli`). Bu kurallar yalnızca alan tanımlıysa
+  çalışır ve kendi bulgusunu (uygun / uyarı / kesinti riski) ayrı kart olarak üretir.
+- **Kontrol kapsamı (`KONTROL_KAPSAMI`), reçete başına en fazla BİR uyarı:**
+  - Tanımı olmayan ilaç (ya da birden fazla tanımla eşleşen ad): "ilaç bazlı tanım yok: ICD,
+    branş, rapor, doz ve kutu kontrolleri yapılamadı". Grup kuralları çalışmaya devam eder.
+  - Tanım var ama bazı alanlar `null`: "şu kontroller tanım eksikliğinden yapılamadı: <alan
+    listesi>". Boş alanlar için ayrı `MAX_GUNLUK_DOZ` / `KUTU_ADEDI` / `ILAC_*` uyarısı üretilmez.
+  - İki mesaj aynı reçetede birlikte çıkmaz.
+  - Yanıtın `ozet` metni "N kontrol çalıştırıldı, M kontrol tanım eksikliğinden yapılamadı"
+    içerir (N: kontrol kapsamı uyarısı dışındaki sonuç kartları; M: yapılamayan ilaç bazlı kontrol).
+- **Reçetede kutu adedi (`recete_adet_belirtildi`, eczacı beyanı, SUT ile doğrulanmadı):**
+  isteğe bağlı; `true` = belirtildi, `false` = belirtilmedi, gönderilmezse bilinmiyor.
+  `kutu_secenekleri` tanımlıyken:
+
+  | Durum | Sonuç |
+  |---|---|
+  | `kutu_adedi` seçeneklerden biri değil | kesinti riski |
+  | Belirtilmedi ve kutu en küçük seçenekten büyük | kesinti riski ("reçetede adet belirtilmediğinde en küçük kutu verilmeli") |
+  | Bilinmiyor ve kutu en küçük seçenekten büyük | uyarı |
+  | Belirtildi | yalnızca seçenek kontrolü |
+
+  `kutu_secenekleri` tanımsızsa kutu kontrolü kontrol kapsamı uyarısına dahil edilir.
+- `izinli_branslar` için özel değer `"TUM_HEKIMLER"` (liste değil, tek başına): branş kısıtı
   yoktur, kontrol "bu ilaç tüm hekimlerce reçete edilebilir (SUT 4.2.38, doğrulanacak)" ile
   uygun döner. Metformin 1000 mg ve 500 mg tanımlarında bu değer kullanılır.
 - **Yasaklı tanı kodları:** `yasakli_icd_onekleri` şu an boş liste; boşken kontrol üretilmez.

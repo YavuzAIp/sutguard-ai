@@ -29,7 +29,9 @@
           "min_value": 7.0,
           "ihlal_durumu": "UYARI",
           "validity_months": 6,
-          "validity_not": "validity_months örnek, doğrulanmadı"
+          "validity_not": "validity_months örnek, doğrulanmadı",
+          "deger_zorunlu": false,
+          "deger_zorunlu_not": "SUT 4.2.38: metformin için HbA1c ya da rapor şartı yok; değer raporda yoksa kontrol üretilmez, varsa eşik ve geçerlilik kontrol edilir (doğrulanacak)"
         }
       ],
       "clinical_warnings": [

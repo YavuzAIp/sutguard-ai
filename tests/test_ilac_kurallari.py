@@ -66,7 +66,10 @@ def test_dosya_yoksa_ilac_bazli_kurallar_kapali(sahte_csv, tmp_path, caplog):
     assert m.ilac_tanimi_bul("Glifor 1000 mg") == []
     yanit = _analiz(m, ilac_adi="Glifor 1000 mg")
     assert not [s for s in yanit.kural_sonuclari
-                if s.kural_kodu in ("ILAC_BAZLI_TANIM", "MAX_GUNLUK_DOZ", "KUTU_ADEDI", "YASAKLI_ICD")]
+                if s.kural_kodu in ("ILAC_BAZLI_TANIM", "KONTROL_KAPSAMI", "MAX_GUNLUK_DOZ", "KUTU_ADEDI",
+                                    "YASAKLI_ICD")]
+    # Özellik kapalıyken "yapılamadı" sayısı da 0 (eksik tanım değil, dosya yok)
+    assert "0 kontrol tanım eksikliğinden yapılamadı" in yanit.ozet
 
 
 @pytest.mark.parametrize("veri", [
@@ -107,9 +110,13 @@ def test_ilac_tanimi_eslesmesi(ilacli_motor, ilac_adi, beklenen):
 
 
 def test_birden_fazla_tanim_eslesirse_uyari(sahte_csv, tmp_path):
+    # Beklenti değişti: uyarı artık ILAC_BAZLI_TANIM değil, tek KONTROL_KAPSAMI uyarısı
+    # (reçete başına en fazla bir kapsam uyarısı kararı).
     yol = _ilac_dosyasi(tmp_path, [_tanim(ilac_kodu="A"), _tanim(ilac_kodu="B")])
-    sonuc = tek_kural(_analiz(_motor(sahte_csv, yol), ilac_adi="Testilac 1000 mg"), "ILAC_BAZLI_TANIM")
+    yanit = _analiz(_motor(sahte_csv, yol), ilac_adi="Testilac 1000 mg")
+    sonuc = tek_kural(yanit, "KONTROL_KAPSAMI")
     assert sonuc.durum == "UYARI" and "A, B" in sonuc.mesaj
+    assert kurallar(yanit, "ILAC_BAZLI_TANIM") == []
 
 
 # ------------------------------------------------ GRUP_A_DIABET marka adları (eczacı beyanı)
@@ -120,9 +127,10 @@ def test_birden_fazla_tanim_eslesirse_uyari(sahte_csv, tmp_path):
 def test_marka_adlari_antidiyabetik_grubunda(ilacli_motor, ilac_adi):
     assert ilacli_motor.ilac_grubu_bul(ilac_adi) == "GRUP_A_DIABET"
     # İlaç bazlı tanımları yok (metformin tanımlarına eklenmedi; Glifor/Matofin 850 mg
-    # tanımlı güç değil): grup kuralları çalışır + "ilaç bazlı tanım yok" UYARI
+    # tanımlı güç değil): grup kuralları çalışır + "ilaç bazlı tanım yok" UYARI.
+    # Beklenti değişti: bu uyarı artık KONTROL_KAPSAMI kodunda (eskiden ILAC_BAZLI_TANIM).
     assert ilacli_motor.ilac_tanimi_bul(ilac_adi) == []
-    assert tek_kural(_analiz(ilacli_motor, ilac_adi=ilac_adi), "ILAC_BAZLI_TANIM").durum == "UYARI"
+    assert tek_kural(_analiz(ilacli_motor, ilac_adi=ilac_adi), "KONTROL_KAPSAMI").durum == "UYARI"
 
 
 @pytest.mark.parametrize("ilac_adi, tanim", [("Glifor 1000 mg", "METFORMIN_1000"),
@@ -142,9 +150,13 @@ def test_marka_adlari_kaynak_notu(ilacli_motor):
 
 # --------------------------------------------------------- Tanımsız ilaç: grup devam
 def test_tanimsiz_ilac_grup_kurallari_devam_eder_ve_uyari(ilacli_motor):
+    # Beklenti değişti: "tanım yok" uyarısı KONTROL_KAPSAMI kodunda ve yapılamayan
+    # kontrolleri sayıyor; ILAC_BAZLI_TANIM kartı tanım yokken üretilmiyor.
     yanit = _analiz(ilacli_motor, ilac_adi="Metformin 850 mg film tablet")
-    sonuc = tek_kural(yanit, "ILAC_BAZLI_TANIM")
-    assert sonuc.durum == "UYARI" and sonuc.mesaj.startswith("İlaç bazlı tanım yok")
+    sonuc = tek_kural(yanit, "KONTROL_KAPSAMI")
+    assert sonuc.durum == "UYARI"
+    assert sonuc.mesaj == "İlaç bazlı tanım yok: ICD, branş, rapor, doz ve kutu kontrolleri yapılamadı."
+    assert kurallar(yanit, "ILAC_BAZLI_TANIM") == []
     # Grup kuralları (GRUP_A_DIABET) yine çalışıyor
     assert yanit.ilac_grubu == "GRUP_A_DIABET"
     assert tek_kural(yanit, "ILAC_TANI_UYUMU").durum == "UYGUN"
@@ -156,7 +168,8 @@ def test_tanimsiz_ilac_grup_kurallari_devam_eder_ve_uyari(ilacli_motor):
 def test_grupsuz_ve_ilac_bazli_tanimsiz_ilac(ilacli_motor):
     yanit = _analiz(ilacli_motor, ilac_adi="Parol 500 mg")
     assert tek_kural(yanit, "ILAC_TANIMSIZ").durum == "UYARI"
-    assert tek_kural(yanit, "ILAC_BAZLI_TANIM").durum == "UYARI"
+    # Beklenti değişti: ilaç bazlı tanım yokluğu KONTROL_KAPSAMI (eskiden ILAC_BAZLI_TANIM)
+    assert tek_kural(yanit, "KONTROL_KAPSAMI").durum == "UYARI"
 
 
 def test_tanimli_ilac_bilgi_satiri(ilacli_motor):
@@ -177,7 +190,8 @@ def test_tanimli_ilac_bilgi_satiri(ilacli_motor):
     ("Matofin 500 mg", {"doz_semasi": "2*1000 mg", "gunluk_doz": None}, "UYGUN"),   # 4 tablet
     ("Glifor 1000 mg", {"doz_semasi": None, "gunluk_doz": None}, "UYARI"),          # doz bilinmiyor
     ("Glifor 1000 mg", {"doz_semasi": "sabah", "gunluk_doz": None}, "UYARI"),       # çevrilemedi
-    ("Nexium 40 mg", {"doz_semasi": "1*1", "gunluk_doz": None}, "UYARI"),           # sınır tanımsız
+    # Nexium (sınır tanımsız) buradan çıkarıldı: tanım boşken MAX_GUNLUK_DOZ artık üretilmiyor,
+    # eksik doz tanımı KONTROL_KAPSAMI'nda; bkz. test_nexium_doz_tanimsiz_kapsamda.
 ])
 def test_ilac_bazli_max_gunluk_doz(ilacli_motor, ilac_adi, ek, beklenen):
     sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi=ilac_adi, **ek), "MAX_GUNLUK_DOZ")
@@ -186,34 +200,140 @@ def test_ilac_bazli_max_gunluk_doz(ilacli_motor, ilac_adi, ek, beklenen):
         assert ECZACI_BEYANI in sonuc.mesaj
 
 
+def test_nexium_doz_tanimsiz_kapsamda(ilacli_motor):
+    yanit = _analiz(ilacli_motor, ilac_adi="Nexium 40 mg", doz_semasi="1*1", gunluk_doz=None)
+    assert kurallar(yanit, "MAX_GUNLUK_DOZ") == []
+    assert "doz (max_gunluk_tablet)" in tek_kural(yanit, "KONTROL_KAPSAMI").mesaj
+
+
 def test_doz_asimi_genel_kesinti(ilacli_motor):
     yanit = _analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", doz_semasi="4*1", gunluk_doz=None)
     assert yanit.genel_durum == "KESINTI_RISKI"
 
 
 # -------------------------------------------------------------------- Kutu adedi
-@pytest.mark.parametrize("kutu, beklenen", [(14, "UYGUN"), (28, "UYGUN"), (30, "KESINTI_RISKI"),
-                                            (7, "KESINTI_RISKI"), (None, "UYARI")])
-def test_nexium_kutu_adedi(ilacli_motor, kutu, beklenen):
-    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi="Nexium 40 mg", kutu_adedi=kutu), "KUTU_ADEDI")
+# recete_adet_belirtildi: True = belirtildi, False = belirtilmedi, None = bilinmiyor
+# (eczacı beyanı, doğrulanmadı). Beklenti değişti: 28 + bilinmiyor eskiden UYGUN'du; artık
+# "belirtilmediyse en küçük kutu verilmeli" kuralı yüzünden UYARI.
+@pytest.mark.parametrize("kutu, belirtildi, beklenen", [
+    (28, False, "KESINTI_RISKI"),   # belirtilmedi + en küçükten büyük
+    (14, False, "UYGUN"),           # belirtilmedi + en küçük kutu
+    (28, True, "UYGUN"),            # belirtildi: yalnızca seçenek kontrolü
+    (28, None, "UYARI"),            # bilinmiyor + en küçükten büyük
+    (14, None, "UYGUN"),
+    (30, None, "KESINTI_RISKI"),    # seçenek değil
+    (30, True, "KESINTI_RISKI"),
+    (30, False, "KESINTI_RISKI"),
+    (7, None, "KESINTI_RISKI"),
+    (None, None, "UYARI"),          # kutu girilmedi
+])
+def test_nexium_kutu_adedi(ilacli_motor, kutu, belirtildi, beklenen):
+    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi="Nexium 40 mg", kutu_adedi=kutu,
+                              recete_adet_belirtildi=belirtildi), "KUTU_ADEDI")
     assert sonuc.durum == beklenen
-    assert "14, 28" in sonuc.mesaj and ECZACI_BEYANI in sonuc.mesaj
+    assert ECZACI_BEYANI in sonuc.mesaj
+    if beklenen != "UYGUN" and kutu in (None, 30, 7):
+        assert "14, 28" in sonuc.mesaj
+
+
+def test_nexium_belirtilmedi_mesaji(ilacli_motor):
+    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi="Nexium 40 mg", kutu_adedi=28,
+                              recete_adet_belirtildi=False), "KUTU_ADEDI")
+    assert "reçetede adet belirtilmediğinde en küçük kutu (14'lik) verilmeli" in sonuc.mesaj
+
+
+def test_nexium_belirtilmedi_genel_kesinti(ilacli_motor):
+    yanit = _analiz(ilacli_motor, ilac_adi="Nexium 40 mg", kutu_adedi=28, recete_adet_belirtildi=False)
+    assert yanit.genel_durum == "KESINTI_RISKI"
 
 
 def test_kutu_secenegi_tanimsiz_uyari(ilacli_motor):
-    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", kutu_adedi=30), "KUTU_ADEDI")
-    assert sonuc.durum == "UYARI" and "'kutu_secenekleri' tanımlı değil" in sonuc.mesaj
+    # Beklenti değişti: tanım boşken ayrı KUTU_ADEDI uyarısı üretilmiyor; kutu kontrolü
+    # tek KONTROL_KAPSAMI uyarısının alan listesinde.
+    yanit = _analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", kutu_adedi=30, recete_adet_belirtildi=False)
+    assert kurallar(yanit, "KUTU_ADEDI") == []
+    assert "kutu (kutu_secenekleri)" in tek_kural(yanit, "KONTROL_KAPSAMI").mesaj
 
 
 # ------------------------------------------- Tanımsız ICD/branş/rapor alanları (gerçek)
 # Glifor için izinli_branslar artık "TUM_HEKIMLER" (bu yüzden ILAC_BRANS listeden çıktı,
 # aşağıda ayrı test var); boş branş alanı örneği olarak Nexium kullanılıyor.
+# Beklenti değişti: boş alan için ayrı ILAC_ICD / ILAC_BRANS / ILAC_RAPOR uyarısı artık
+# üretilmiyor; alan, tek KONTROL_KAPSAMI uyarısında listeleniyor.
 @pytest.mark.parametrize("ilac, kural, alan", [("Glifor 1000 mg", "ILAC_ICD", "izinli_icd_onekleri"),
                                                ("Nexium 40 mg", "ILAC_BRANS", "izinli_branslar"),
                                                ("Glifor 1000 mg", "ILAC_RAPOR", "rapor_gerekli")])
 def test_gercek_tanimlarda_bos_alanlar_uyari(ilacli_motor, ilac, kural, alan):
-    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi=ilac), kural)
-    assert sonuc.durum == "UYARI" and f"'{alan}' tanımlı değil" in sonuc.mesaj
+    yanit = _analiz(ilacli_motor, ilac_adi=ilac)
+    assert kurallar(yanit, kural) == []
+    sonuc = tek_kural(yanit, "KONTROL_KAPSAMI")
+    assert sonuc.durum == "UYARI" and f"({alan})" in sonuc.mesaj
+
+
+# ------------------------------- HbA1c: değer şart değil (SUT 4.2.38), varsa kontrol edilir
+def test_glifor_rapor_metni_yok_hba1c_karti_yok(ilacli_motor):
+    yanit = _analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", rapor_metni=None)
+    assert kurallar(yanit, "LAB_HBA1C") == []
+    assert kurallar(yanit, "LAB_HBA1C_GECERLILIK") == []
+    # Kontrol kapsamı uyarısına da yazılmaz
+    assert "HbA1c" not in tek_kural(yanit, "KONTROL_KAPSAMI").mesaj
+    assert not [s for s in yanit.kural_sonuclari if "HbA1c" in s.mesaj]
+
+
+@pytest.mark.parametrize("metin, beklenen", [("HbA1c: 6,5", "UYARI"), ("HbA1c: 8,2", "UYGUN")])
+def test_glifor_hba1c_degeri_varsa_esik(ilacli_motor, metin, beklenen):
+    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", rapor_metni=metin), "LAB_HBA1C")
+    assert sonuc.durum == beklenen
+    if beklenen == "UYARI":
+        assert "Bu eşik SUT metninde doğrulanmadı." in sonuc.mesaj
+
+
+def test_glifor_hba1c_degeri_varsa_gecerlilik_asimi_uyari(ilacli_motor):
+    # Değer varsa geçerlilik kontrolü eskisi gibi çalışır (süre aşımı UYARI)
+    yanit = _analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", rapor_metni="HbA1c: 8,2",
+                    tahlil_tarihi="2025-01-01")
+    assert tek_kural(yanit, "LAB_HBA1C").durum == "UYGUN"
+    assert tek_kural(yanit, "LAB_HBA1C_GECERLILIK").durum == "UYARI"
+
+
+# ------------------------------------------------------- Kontrol kapsamı (tek uyarı)
+@pytest.mark.parametrize("ilac, alanlar, eksik_sayi", [
+    ("Glifor 1000 mg", "ICD (izinli_icd_onekleri), rapor (rapor_gerekli), kutu (kutu_secenekleri)", 3),
+    ("Nexium 40 mg", "ICD (izinli_icd_onekleri), branş (izinli_branslar), rapor (rapor_gerekli), "
+                     "doz (max_gunluk_tablet)", 4),
+])
+def test_kapsam_eksik_alanlar_tek_uyari(ilacli_motor, ilac, alanlar, eksik_sayi):
+    yanit = _analiz(ilacli_motor, ilac_adi=ilac, kutu_adedi=14)
+    kapsamlar = kurallar(yanit, "KONTROL_KAPSAMI")
+    assert len(kapsamlar) == 1
+    assert kapsamlar[0].mesaj.endswith(f"şu kontroller tanım eksikliğinden yapılamadı: {alanlar}.")
+    assert "İlaç bazlı tanım yok" not in kapsamlar[0].mesaj
+    # Tanım var: bilgi kartı UYGUN olarak ayrı duruyor
+    assert tek_kural(yanit, "ILAC_BAZLI_TANIM").durum == "UYGUN"
+    assert f"{eksik_sayi} kontrol tanım eksikliğinden yapılamadı" in yanit.ozet
+
+
+def test_kapsam_tanim_yok_ozet(ilacli_motor):
+    yanit = _analiz(ilacli_motor, ilac_adi="Metformin 850 mg film tablet")
+    assert len(kurallar(yanit, "KONTROL_KAPSAMI")) == 1
+    calisan = len([s for s in yanit.kural_sonuclari if s.kural_kodu != "KONTROL_KAPSAMI"])
+    assert f"{calisan} kontrol çalıştırıldı, 5 kontrol tanım eksikliğinden yapılamadı." in yanit.ozet
+
+
+def test_kapsam_gercek_bulgular_ayri_kart(ilacli_motor):
+    # Tanımlı alanlar (doz, branş) kendi kartını üretir; kapsam uyarısı yalnızca eksikleri sayar
+    yanit = _analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", doz_semasi="4*1", gunluk_doz=None)
+    assert tek_kural(yanit, "MAX_GUNLUK_DOZ").durum == "KESINTI_RISKI"
+    assert tek_kural(yanit, "ILAC_BRANS").durum == "UYGUN"
+    assert tek_kural(yanit, "KONTROL_KAPSAMI").durum == "UYARI"
+    assert yanit.genel_durum == "KESINTI_RISKI"
+
+
+def test_tam_tanimli_kapsam_uyarisi_yok(tam_tanimli_motor):
+    yanit = _tam(tam_tanimli_motor)
+    assert kurallar(yanit, "KONTROL_KAPSAMI") == []
+    assert f"{len(yanit.kural_sonuclari)} kontrol çalıştırıldı, 0 kontrol tanım eksikliğinden yapılamadı." \
+        in yanit.ozet
 
 
 @pytest.mark.parametrize("ilac_adi", ["Glifor 1000 mg", "Metformin 1000 mg", "Matofin 500 mg"])
@@ -312,9 +432,10 @@ def test_yasakli_icd_listesi_doluysa(sahte_csv, tmp_path, icd, beklenen):
 
 # ------------------------------------------------------- Arayüz örneği (gerçek dosya)
 def test_uygun_ornek_ilac_bazli_tanimla_uyari_olur(ilacli_motor):
-    """Arayüzdeki 'Uygun örnek' (Metformin 850 mg) ilaç bazlı tanımı olmadığı için artık
-    genel UYARI verir; tek nedeni ILAC_BAZLI_TANIM uyarısıdır."""
+    """Arayüzdeki 'Uygun örnek' (Metformin 850 mg) ilaç bazlı tanımı olmadığı için genel
+    UYARI verir; tanımlı kontroller uygun, tek uyarı KONTROL_KAPSAMI.
+    Beklenti değişti: uyarının kodu eskiden ILAC_BAZLI_TANIM idi."""
     yanit = _analiz(ilacli_motor, ilac_adi="Metformin 850 mg film tablet", doz_semasi="2*1")
-    uyarilar = {s.kural_kodu for s in yanit.kural_sonuclari if s.durum != "UYGUN"}
-    assert uyarilar == {"ILAC_BAZLI_TANIM"}
+    uyarilar = [s.kural_kodu for s in yanit.kural_sonuclari if s.durum != "UYGUN"]
+    assert uyarilar == ["KONTROL_KAPSAMI"]
     assert yanit.genel_durum == "UYARI"

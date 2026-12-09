@@ -188,20 +188,49 @@ def test_ihlal_durumu_gecersizse_acilista_hata(sahte_csv, tmp_path, deger):
         SutKuralMotoru(sahte_csv, yol)
 
 
+@pytest.mark.parametrize("deger", ["hayır", 0, None])
+def test_deger_zorunlu_gecersizse_acilista_hata(sahte_csv, tmp_path, deger):
+    import json
+    veri = json.loads(GERCEK_KURAL_YOLU.read_text(encoding="utf-8"))
+    veri["drug_groups"][0]["required_lab_tests"][0]["deger_zorunlu"] = deger
+    yol = tmp_path / "kurallar.json"
+    yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="deger_zorunlu"):
+        SutKuralMotoru(sahte_csv, yol)
+
+
+def test_deger_zorunlu_verilmezse_eski_davranis():
+    # Alan verilmeyen eşik testi (örn. CRP) değer yokken eskisi gibi UYARI üretir
+    grup = {"required_lab_tests": [{"test_name": "CRP", "min_value": 10.0}]}
+    sonuc = SutKuralMotoru._kontrol_lab(metformin_girdi(), grup, {"CRP": None})[0]
+    assert sonuc.durum == "UYARI" and "bulunamadı" in sonuc.mesaj
+
+
+def test_gercek_dosyada_yalniz_hba1c_deger_zorunlu_degil():
+    import json
+    veri = json.loads(GERCEK_KURAL_YOLU.read_text(encoding="utf-8"))
+    zorunsuz = [t["test_name"] for g in veri["drug_groups"] for t in g.get("required_lab_tests", [])
+                if t.get("deger_zorunlu") is False]
+    assert zorunsuz == ["HbA1c"]
+
+
 def test_hba1c_metinde_yok(motor):
+    # Beklenti değişti: SUT 4.2.38'e göre metformin için HbA1c şartı yok (deger_zorunlu: false).
+    # Değer raporda yoksa LAB_HBA1C kartı üretilmez (eskiden UYARI'ydı).
     yanit = motor.analiz_et(metformin_girdi(rapor_metni="eGFR 74 ml/dk"))
 
-    assert tek_kural(yanit, "LAB_HBA1C").durum == "UYARI"
-    # Mevcut davranış: değer yoksa geçerlilik süresi kontrolü atlanır.
+    assert kurallar(yanit, "LAB_HBA1C") == []
+    # Değer yoksa geçerlilik süresi kontrolü de atlanır.
     assert kurallar(yanit, "LAB_HBA1C_GECERLILIK") == []
-    assert yanit.genel_durum == "UYARI"
-    assert yanit.risk_seviyesi == "ORTA"
+    assert yanit.genel_durum == "UYGUN"
+    assert yanit.risk_seviyesi == "DUSUK"
 
 
 def test_hba1c_rapor_metni_none(motor):
+    # Beklenti değişti: rapor metni yokken de HbA1c kartı yok (eskiden UYARI), genel UYGUN.
     yanit = motor.analiz_et(metformin_girdi(rapor_metni=None))
-    assert tek_kural(yanit, "LAB_HBA1C").durum == "UYARI"
-    assert yanit.genel_durum == "UYARI"
+    assert kurallar(yanit, "LAB_HBA1C") == []
+    assert yanit.genel_durum == "UYGUN"
 
 
 @pytest.mark.parametrize("metin", ["HbA1c: 7,0", "HbA1c 7"])
@@ -588,9 +617,12 @@ def test_genel_durum_onceligi(durumlar, genel, risk):
 
 
 def test_kesinti_uyariyi_bastirir_uctan_uca(motor):
-    # Yanlış tanı (KESINTI_RISKI) + HbA1c yok (UYARI). Eskiden kesintiyi metformine yanlış
+    # Yanlış tanı (KESINTI_RISKI) + HbA1c eşik altı (UYARI). Eskiden kesintiyi metformine yanlış
     # branş veriyordu; antidiyabetik grubunda branş kısıtı kalmadığı için tanı uyumsuzluğu kullanıldı.
-    yanit = motor.analiz_et(metformin_girdi(icd_kodu="I10", rapor_metni=None))
+    # Beklenti değişti: UYARI kaynağı eskiden "HbA1c yok"tu; HbA1c yokken artık kart üretilmediği
+    # için eşik altı değer (6,5) kullanılıyor.
+    yanit = motor.analiz_et(metformin_girdi(icd_kodu="I10", rapor_metni="HbA1c: 6,5"))
+    assert tek_kural(yanit, "LAB_HBA1C").durum == "UYARI"
     assert {s.durum for s in yanit.kural_sonuclari} >= {"KESINTI_RISKI", "UYARI"}
     assert yanit.genel_durum == "KESINTI_RISKI"
     assert yanit.risk_seviyesi == "YUKSEK"

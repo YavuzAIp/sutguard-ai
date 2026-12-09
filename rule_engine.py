@@ -93,6 +93,17 @@ _YONTEM_ADI = {"A": "reçete günü sayılmadan", "B": "reçete günü dahil"}
 TUM_HEKIMLER = "TUM_HEKIMLER"
 # sut_rules.json required_lab_tests[].ihlal_durumu için izinli değerler
 _IHLAL_DURUMLARI = frozenset({"KESINTI_RISKI", "UYARI"})
+# required_lab_tests[].deger_zorunlu: false ise değer raporda yokken kart üretilmez
+# (ne uyarı ne kontrol kapsamı); değer varsa eşik ve geçerlilik kontrolleri yine çalışır.
+# İlaç bazlı kontroller: (ilac_kurallari.json alanı, kontrol kapsamı mesajındaki adı)
+_KONTROL_ALANLARI = (
+    ("izinli_icd_onekleri", "ICD (izinli_icd_onekleri)"),
+    ("izinli_branslar", "branş (izinli_branslar)"),
+    ("rapor_gerekli", "rapor (rapor_gerekli)"),
+    ("max_gunluk_tablet", "doz (max_gunluk_tablet)"),
+    ("kutu_secenekleri", "kutu (kutu_secenekleri)"),
+)
+_KAPSAM_ADI = "Kontrol Kapsamı"
 
 
 def _tarih_yaz(t: date) -> str:
@@ -281,6 +292,11 @@ class SutKuralMotoru:
                     raise ValueError(
                         f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
                         f"'ihlal_durumu' {sorted(_IHLAL_DURUMLARI)} değerlerinden biri olmalı."
+                    )
+                if not isinstance(test.get("deger_zorunlu", True), bool):
+                    raise ValueError(
+                        f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
+                        "'deger_zorunlu' true ya da false olmalı."
                     )
         return veri
 
@@ -478,7 +494,10 @@ class SutKuralMotoru:
         sonuclar.extend(self._kontrol_doz(girdi))
         # İlaç bazlı kurallar (ilac_kurallari.json): grup tanımı olsun olmasın uygulanır.
         sonuclar.extend(self._kontrol_yasakli_icd(girdi))
-        sonuclar.extend(self._kontrol_ilac_bazli(girdi, icd_kaydi))
+        ilac_sonuclari, kapsam, eksik_kontrol = self._kontrol_ilac_bazli(girdi, icd_kaydi)
+        sonuclar.extend(ilac_sonuclari)
+        if kapsam is not None:  # reçete başına en fazla BİR kontrol kapsamı uyarısı
+            sonuclar.append(kapsam)
 
         if grup_kodu is None:
             sonuclar.append(_sonuc(
@@ -486,7 +505,7 @@ class SutKuralMotoru:
                 "İlaç, SUT kural setindeki gruplardan hiçbiriyle eşleşmedi.",
                 "İlacın SUT ek listesindeki kurallarını manuel kontrol edin.",
             ))
-            return self._yanit_olustur(None, degerler, sonuclar)
+            return self._yanit_olustur(None, degerler, sonuclar, eksik_kontrol)
 
         grup = self.gruplar[grup_kodu]
 
@@ -501,7 +520,7 @@ class SutKuralMotoru:
         sonuclar.extend(self._kontrol_klinik_uyarilar(grup, degerler))
         sonuclar.extend(self._kontrol_onceki_ilac(girdi, grup))
 
-        return self._yanit_olustur(grup_kodu, degerler, sonuclar)
+        return self._yanit_olustur(grup_kodu, degerler, sonuclar, eksik_kontrol)
 
     # ---------------------------------------------------------- Hasta geçmişi
     @staticmethod
@@ -713,42 +732,45 @@ class SutKuralMotoru:
 
     def _kontrol_ilac_bazli(
         self, girdi: ReceteGirdi, icd_kaydi: Optional[Tuple[str, str]]
-    ) -> List[SutKuralSonuc]:
-        """İlaç bazlı tanımdan doz, kutu, ICD, branş ve rapor kontrolleri. Tanımsız alan UYARI."""
+    ) -> Tuple[List[SutKuralSonuc], Optional[SutKuralSonuc], int]:
+        """
+        İlaç bazlı tanımdan ICD, branş, rapor, doz ve kutu kontrolleri.
+        Döner: (gerçek bulgular, KONTROL_KAPSAMI uyarısı ya da None, yapılamayan kontrol sayısı).
+        Tanım yoksa ya da alanları boşsa ayrı ayrı uyarı üretilmez: hepsi TEK bir
+        KONTROL_KAPSAMI uyarısında toplanır. Tanımı dolu alanlar kendi bulgularını üretir.
+        """
         if self.ilac_kurallari is None:
-            return []  # dosya yok: özellik devre dışı
+            return [], None, 0  # dosya yok: özellik devre dışı
         tanimlar = self.ilac_tanimi_bul(girdi.ilac_adi)
         ad = "İlaç Bazlı Tanım"
+        tum_kontroller = len(_KONTROL_ALANLARI)
         if not tanimlar:
-            return [_sonuc(
-                "ILAC_BAZLI_TANIM", ad, "UYARI",
-                "İlaç bazlı tanım yok; yalnızca grup kuralları uygulandı.",
-                "İlacın doz, kutu, tanı, branş ve rapor kurallarını manuel kontrol edin.",
-            )]
+            return [], _sonuc(
+                "KONTROL_KAPSAMI", _KAPSAM_ADI, "UYARI",
+                "İlaç bazlı tanım yok: ICD, branş, rapor, doz ve kutu kontrolleri yapılamadı.",
+                "İlacın tanı, branş, rapor, doz ve kutu kurallarını manuel kontrol edin.",
+            ), tum_kontroller
         if len(tanimlar) > 1:
-            return [_sonuc(
-                "ILAC_BAZLI_TANIM", ad, "UYARI",
+            return [], _sonuc(
+                "KONTROL_KAPSAMI", _KAPSAM_ADI, "UYARI",
                 "İlaç adı birden fazla ilaç bazlı tanımla eşleşti "
-                f"({', '.join(t['ilac_kodu'] for t in tanimlar)}); ilaç bazlı kurallar uygulanmadı.",
+                f"({', '.join(t['ilac_kodu'] for t in tanimlar)}): ICD, branş, rapor, doz ve "
+                "kutu kontrolleri yapılamadı.",
                 "İlaç adını güç (mg) bilgisiyle birlikte tam yazın.",
-            )]
+            ), tum_kontroller
 
         t = tanimlar[0]
         kod = t["ilac_kodu"]
         sonuclar = [_sonuc("ILAC_BAZLI_TANIM", ad, "UYGUN",
                            f"İlaç bazlı tanım: {kod} ({t.get('not') or ECZACI_BEYANI}).")]
-
-        def tanimsiz(kural_kodu: str, kural_adi: str, alan: str) -> SutKuralSonuc:
-            return _sonuc(kural_kodu, kural_adi, "UYARI",
-                          f"{kod} için '{alan}' tanımlı değil; bu kontrol yapılamadı.",
-                          f"ilac_kurallari.json'da {kod} için '{alan}' alanını doldurun.")
+        eksik = [etiket for alan, etiket in _KONTROL_ALANLARI if t.get(alan) is None]
 
         # Maksimum günlük doz (tablet)
         k_ad = "İlaç Bazlı Maksimum Günlük Doz"
         en_fazla = t.get("max_gunluk_tablet")
         tablet, kaynak = self._recete_gunluk_tableti(girdi)
         if en_fazla is None:
-            sonuclar.append(tanimsiz("MAX_GUNLUK_DOZ", k_ad, "max_gunluk_tablet"))
+            pass  # kontrol kapsamı uyarısında
         elif tablet is None:
             sonuclar.append(_sonuc("MAX_GUNLUK_DOZ", k_ad, "UYARI",
                                    "Reçetedeki günlük tablet sayısı belirlenemediği için "
@@ -764,31 +786,45 @@ class SutKuralMotoru:
                                    f"Reçetede günde {tablet:g} tablet ({kaynak}); {kod} sınırı "
                                    f"{en_fazla:g} ({ECZACI_BEYANI})."))
 
-        # Kutu adedi
+        # Kutu adedi (eczacı beyanı, doğrulanmadı): adet belirtilmediyse en küçük kutu verilmeli
         k_ad = "Kutu Adedi"
         secenekler = t.get("kutu_secenekleri")
-        if secenekler is None:
-            sonuclar.append(tanimsiz("KUTU_ADEDI", k_ad, "kutu_secenekleri"))
-        elif girdi.kutu_adedi is None:
-            sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYARI",
-                                   f"Kutu adedi girilmedi; {kod} için kutu seçenekleri: "
-                                   f"{', '.join(map(str, secenekler))} ({ECZACI_BEYANI}).",
-                                   "'kutu_adedi' alanını doldurun."))
-        elif girdi.kutu_adedi in secenekler:
-            sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYGUN",
-                                   f"{girdi.kutu_adedi}'lik kutu, {kod} kutu seçenekleri arasında "
-                                   f"({', '.join(map(str, secenekler))}; {ECZACI_BEYANI})."))
-        else:
-            sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "KESINTI_RISKI",
-                                   f"{girdi.kutu_adedi}'lik kutu {kod} için tanımlı değil; seçenekler: "
-                                   f"{', '.join(map(str, secenekler))} ({ECZACI_BEYANI}).",
-                                   "Reçetedeki kutu adedini kontrol edin."))
+        if secenekler is not None:
+            liste = ", ".join(map(str, secenekler))
+            en_kucuk = min(secenekler)
+            kutu, belirtildi = girdi.kutu_adedi, girdi.recete_adet_belirtildi
+            if kutu is None:
+                sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYARI",
+                                       f"Kutu adedi girilmedi; {kod} için kutu seçenekleri: "
+                                       f"{liste} ({ECZACI_BEYANI}).",
+                                       "'kutu_adedi' alanını doldurun."))
+            elif kutu not in secenekler:
+                sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "KESINTI_RISKI",
+                                       f"{kutu}'lik kutu {kod} için tanımlı değil; seçenekler: "
+                                       f"{liste} ({ECZACI_BEYANI}).",
+                                       "Reçetedeki kutu adedini kontrol edin."))
+            elif belirtildi is False and kutu > en_kucuk:
+                sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "KESINTI_RISKI",
+                                       f"Reçetede adet belirtilmemiş ve {kutu}'lik kutu verilmiş; reçetede "
+                                       f"adet belirtilmediğinde en küçük kutu ({en_kucuk}'lik) verilmeli "
+                                       f"({ECZACI_BEYANI}).",
+                                       f"{en_kucuk}'lik kutu verin ya da hekimden adet yazdırın."))
+            elif belirtildi is None and kutu > en_kucuk:
+                sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYARI",
+                                       f"{kutu}'lik kutu seçenekler arasında, ancak reçetede adet belirtilip "
+                                       f"belirtilmediği bilinmiyor; belirtilmediyse en küçük kutu "
+                                       f"({en_kucuk}'lik) verilmeli ({ECZACI_BEYANI}).",
+                                       "'recete_adet_belirtildi' alanını doldurun."))
+            else:
+                sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYGUN",
+                                       f"{kutu}'lik kutu, {kod} kutu seçenekleri arasında "
+                                       f"({liste}; {ECZACI_BEYANI})."))
 
         # İlaç-tanı uyumu
         k_ad = "İlaç Bazlı Tanı Uyumu"
         izinli_icd = t.get("izinli_icd_onekleri")
         if izinli_icd is None:
-            sonuclar.append(tanimsiz("ILAC_ICD", k_ad, "izinli_icd_onekleri"))
+            pass  # kontrol kapsamı uyarısında
         elif icd_kaydi is not None:  # geçersiz kod zaten ICD_GECERLILIK'te kesinti
             icd = _icd_normalize(girdi.icd_kodu)
             if any(icd.startswith(_icd_normalize(p)) for p in izinli_icd):
@@ -804,7 +840,7 @@ class SutKuralMotoru:
         k_ad = "İlaç Bazlı Branş Kısıtı"
         izinli_brans = t.get("izinli_branslar")
         if izinli_brans is None:
-            sonuclar.append(tanimsiz("ILAC_BRANS", k_ad, "izinli_branslar"))
+            pass  # kontrol kapsamı uyarısında
         elif izinli_brans == TUM_HEKIMLER:
             sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
                                    f"{kod}: bu ilaç tüm hekimlerce reçete edilebilir "
@@ -821,7 +857,7 @@ class SutKuralMotoru:
         k_ad = "İlaç Bazlı Rapor Gerekliliği"
         gerekli = t.get("rapor_gerekli")
         if gerekli is None:
-            sonuclar.append(tanimsiz("ILAC_RAPOR", k_ad, "rapor_gerekli"))
+            pass  # kontrol kapsamı uyarısında
         elif gerekli is False:
             sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "UYGUN", f"{kod} için rapor gerekmiyor ({ECZACI_BEYANI})."))
         elif girdi.rapor_var is None:
@@ -834,7 +870,15 @@ class SutKuralMotoru:
             sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "KESINTI_RISKI",
                                    f"{kod} için rapor gerekli ({ECZACI_BEYANI}); reçetede rapor yok.",
                                    "Hekimden ilaç kullanım raporu isteyin."))
-        return sonuclar
+
+        kapsam = None
+        if eksik:
+            kapsam = _sonuc(
+                "KONTROL_KAPSAMI", _KAPSAM_ADI, "UYARI",
+                f"{kod} için şu kontroller tanım eksikliğinden yapılamadı: {', '.join(eksik)}.",
+                f"ilac_kurallari.json'da {kod} için eksik alanları doldurun.",
+            )
+        return sonuclar, kapsam, len(eksik)
 
     @staticmethod
     def _kontrol_doz(girdi: ReceteGirdi) -> List[SutKuralSonuc]:
@@ -950,6 +994,10 @@ class SutKuralMotoru:
             kod = f"LAB_{ad.upper()}"
 
             if deger is None:
+                if not test.get("deger_zorunlu", True):
+                    # Değer şart değil (örn. HbA1c, SUT 4.2.38): yokluğu bulgu değildir;
+                    # kart da kontrol kapsamı notu da üretilmez.
+                    continue
                 if esik is not None:
                     sonuclar.append(_sonuc(
                         kod, kural_adi, "UYARI",
@@ -1098,6 +1146,7 @@ class SutKuralMotoru:
         grup_kodu: Optional[str],
         degerler: Dict[str, Optional[float]],
         sonuclar: List[SutKuralSonuc],
+        eksik_kontrol: int = 0,
     ) -> AnalizYaniti:
         kesinti = [s for s in sonuclar if s.durum == "KESINTI_RISKI"]
         uyari = [s for s in sonuclar if s.durum == "UYARI"]
@@ -1111,6 +1160,9 @@ class SutKuralMotoru:
         else:
             genel, risk = "UYGUN", "DUSUK"
             ozet = "Reçete denetlenen tüm SUT kurallarına uygun."
+        calisan = len([s for s in sonuclar if s.kural_kodu != "KONTROL_KAPSAMI"])
+        ozet += (f" {calisan} kontrol çalıştırıldı, {eksik_kontrol} kontrol tanım "
+                 "eksikliğinden yapılamadı.")
 
         return AnalizYaniti(
             genel_durum=genel,

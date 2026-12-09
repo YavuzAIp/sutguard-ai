@@ -79,6 +79,13 @@ class ReceteGirdi(BaseModel):
         default=None, gt=0,
         description="Reçetedeki kutunun tablet adedi (örn. 14'lük veya 28'lik kutu)",
     )
+    recete_adet_belirtildi: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Reçetede kutu adedi yazılı mı: true = belirtildi, false = belirtilmedi, "
+            "boş = bilinmiyor. Belirtilmediyse en küçük kutu verilmeli (eczacı beyanı)."
+        ),
+    )
 
     @field_validator("rapor_gunluk_doz", mode="before")
     @classmethod

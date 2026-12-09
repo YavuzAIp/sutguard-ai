@@ -83,6 +83,7 @@ def test_gunluk_doz_sifir_veya_negatif(client, doz):
     ("rapor_var", "belki"), ("recete_tarihi", "06-11-2026"), ("teslim_tarihi", "yarın"),
     ("rapor_baslangic_tarihi", "2026-13-01"), ("rapor_bitis_tarihi", 5.5),
     ("kutu_adedi", 0), ("kutu_adedi", -14), ("kutu_adedi", 14.5), ("kutu_adedi", "yirmi sekiz"),
+    ("recete_adet_belirtildi", "belki"), ("recete_adet_belirtildi", 2), ("recete_adet_belirtildi", [True]),
 ])
 def test_yeni_alanlar_gecersizse_422(client, alan, deger):
     yanit = client.post(URL, json={**GECERLI_ISTEK, alan: deger})
@@ -131,6 +132,28 @@ def test_arayuz_rapor_dozu_metin_girisi(sayfa):
     assert 'id="ipucu-rapor-doz"' in sayfa.text
     # rapor_gunluk_doz sayı alanı değil (metin gider). kutu_adedi sonradan sayı alanı olarak eklendi.
     assert 'var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi"];' in sayfa.text
+
+
+@pytest.mark.parametrize("deger", [True, False, None])
+def test_recete_adet_belirtildi_kabul_edilir(client, deger):
+    # İsteğe bağlı alan: true/false/null kabul; alan hiç gönderilmese de 200 (yukarıdaki test)
+    assert client.post(URL, json={**GECERLI_ISTEK, "recete_adet_belirtildi": deger}).status_code == 200
+
+
+def test_arayuz_recete_adet_uc_secenekli(sayfa):
+    assert '<label for="recete_adet_belirtildi">Reçetede kutu adedi</label>' in sayfa.text
+    assert '<select id="recete_adet_belirtildi"' in sayfa.text
+    for secenek in ('<option value="" selected>Bilinmiyor</option>', '<option value="true">Belirtildi</option>',
+                    '<option value="false">Belirtilmedi</option>'):
+        assert secenek in sayfa.text
+    # "Bilinmiyor" ("") gönderilmez; diğerleri bool'a çevrilir (rapor_var ile aynı yol)
+    assert 'var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi"];' in sayfa.text
+    assert "EVET_HAYIR_ALANLARI.indexOf(ad) !== -1" in sayfa.text
+
+
+def test_arayuz_uygun_ornek_tek_uyari_notu(sayfa):
+    assert "✓ Uygun örnek (tek uyarı)" in sayfa.text
+    assert "tanımlı kontroller uygun; tanım eksik olanlar tek uyarıda" in sayfa.text
 
 
 def test_arayuz_rapor_var_uc_secenekli(sayfa):

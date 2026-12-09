@@ -271,9 +271,11 @@
 
     <div class="ornekler" role="group" aria-label="Örnek yükle">
       <span>Örnek yükle:</span>
-      <button type="button" class="ikincil" data-ornek="UYGUN">✓ Uygun örnek</button>
+      <button type="button" class="ikincil" data-ornek="UYGUN" aria-describedby="ipucu-uygun-ornek">✓ Uygun örnek (tek uyarı)</button>
       <button type="button" class="ikincil" data-ornek="UYARI">! Uyarı örneği</button>
       <button type="button" class="ikincil" data-ornek="KESINTI_RISKI">✕ Kesinti riski örneği</button>
+      <p class="ipucu" id="ipucu-uygun-ornek">Uygun örnek: tanımlı kontroller uygun; tanım eksik olanlar tek uyarıda
+        ("Kontrol Kapsamı"), bu yüzden genel sonuç UYARI görünür.</p>
     </div>
 
     <div id="ozet-hata" class="ozet-hata" role="alert" tabindex="-1" hidden></div>
@@ -385,6 +387,16 @@
                 <input type="text" id="kutu_adedi" name="kutu_adedi" inputmode="numeric" placeholder="örn. 28" aria-describedby="ipucu-kutu hata-kutu_adedi">
                 <p class="ipucu" id="ipucu-kutu">Reçetedeki kutunun içindeki tablet sayısı (14'lük, 28'lik…).</p>
                 <p class="hata" id="hata-kutu_adedi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="recete_adet_belirtildi">Reçetede kutu adedi</label>
+                <select id="recete_adet_belirtildi" name="recete_adet_belirtildi" aria-describedby="ipucu-adet hata-recete_adet_belirtildi">
+                  <option value="" selected>Bilinmiyor</option>
+                  <option value="true">Belirtildi</option>
+                  <option value="false">Belirtilmedi</option>
+                </select>
+                <p class="ipucu" id="ipucu-adet">Belirtilmediyse en küçük kutu verilmeli (eczacı beyanı).</p>
+                <p class="hata" id="hata-recete_adet_belirtildi" aria-live="polite"></p>
               </div>
             </div>
           </fieldset>
@@ -535,11 +547,14 @@
     rapor_baslangic_tarihi: "Rapor başlangıç tarihi",
     rapor_bitis_tarihi: "Rapor bitiş tarihi",
     rapor_gunluk_doz: "Rapordaki günlük doz",
-    kutu_adedi: "Kutu adedi"
+    kutu_adedi: "Kutu adedi",
+    recete_adet_belirtildi: "Reçetede kutu adedi"
   };
   var METIN_ALANLARI = ["ilac_adi", "icd_kodu", "hekim_brans", "rapor_metni", "tahlil_tarihi", "gunluk_doz", "recete_gun_sayisi",
     "recete_tarihi", "teslim_tarihi", "doz_semasi", "rapor_var", "rapor_baslangic_tarihi", "rapor_bitis_tarihi", "rapor_gunluk_doz",
-    "kutu_adedi", "hasta_kodu"];
+    "kutu_adedi", "recete_adet_belirtildi", "hasta_kodu"];
+  // Üç seçenekli listeler: "" (bilinmiyor/belirtilmedi) gönderilmez, "true"/"false" -> bool
+  var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi"];
   // rapor_gunluk_doz metin olarak gider: "2", "3*1" ve "2*1000 mg" sunucuda çevrilir.
   var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi"];
 
@@ -670,7 +685,7 @@
       var deger = document.getElementById(ad).value.trim();
       if (deger === "") return;
       if (SAYI_ALANLARI.indexOf(ad) !== -1) deger = sayiyaCevir(deger);
-      if (ad === "rapor_var") deger = (deger === "true");  // "" (belirtilmedi) yukarıda atlandı
+      if (EVET_HAYIR_ALANLARI.indexOf(ad) !== -1) deger = (deger === "true");  // "" yukarıda atlandı
       yuk[ad] = deger;
     });
     var gecmis = [];
