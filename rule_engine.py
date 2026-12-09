@@ -81,7 +81,18 @@ def _ay_ekle(tarih: date, ay: int) -> date:
 
 ECZACI_BEYANI = "eczacı beyanı, SUT ile doğrulanmadı"
 _GUN_ADLARI = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
-_GUN_SAYIMLARI = {"ertesi_gun": False, "ayni_gun": True}  # değer: reçete günü sayılır mı?
+# Reçete geçerlilik sayım yöntemleri (eczacıyla doğrulanacak):
+#   A = reçete günü sayılmaz, ertesi günden N iş günü;  B = reçete günü dahil N iş günü.
+# "ikisi" (varsayılan) iki yöntemi de hesaplar; sonuçlar ayrışırsa UYARI. "ayni_gun" eski ad.
+_SAYIM_AYARLARI = {
+    "ikisi": ("A", "B"), "ertesi_gun": ("A",), "ayni_gun_dahil": ("B",), "ayni_gun": ("B",),
+}
+_YONTEM_ADI = {"A": "reçete günü sayılmadan", "B": "reçete günü dahil"}
+
+# ilac_kurallari.json izinli_branslar için özel değer: branş kısıtı yok (SUT 4.2.38, doğrulanacak)
+TUM_HEKIMLER = "TUM_HEKIMLER"
+# sut_rules.json required_lab_tests[].ihlal_durumu için izinli değerler
+_IHLAL_DURUMLARI = frozenset({"KESINTI_RISKI", "UYARI"})
 
 
 def _tarih_yaz(t: date) -> str:
@@ -181,12 +192,22 @@ class SutKuralMotoru:
         csv_yolu: Union[str, Path],
         kural_yolu: Union[str, Path],
         tatil_yolu: Optional[Union[str, Path]] = None,
+        ilac_yolu: Optional[Union[str, Path]] = None,
     ):
         self.csv_yolu = Path(csv_yolu)
         self.kural_yolu = Path(kural_yolu)
         # Varsayılan: kural dosyasının yanındaki resmi_tatiller.json (yoksa tatil listesi tanımsız)
         self.tatil_yolu = Path(tatil_yolu) if tatil_yolu else self.kural_yolu.parent / "resmi_tatiller.json"
+        # tatiller: tam gün tatiller; yarim_gunler: arifeler; tatil_yillari: listenin kapsadığı yıllar
+        self.yarim_gunler: frozenset = frozenset()
+        self.tatil_yillari: frozenset = frozenset()
+        # Kaynak notu: tek metin ya da yıla göre {"2026": "...", "2027": "..."}
+        self.tatil_kaynagi: Optional[Union[str, Dict[str, str]]] = None
         self.tatiller: frozenset = self._tatilleri_yukle()
+        # İlaç bazlı kurallar: kural dosyasının yanındaki ilac_kurallari.json. Dosya yoksa
+        # ilaç bazlı kontroller devre dışı kalır (None) ve bir uyarı loglanır.
+        self.ilac_yolu = Path(ilac_yolu) if ilac_yolu else self.kural_yolu.parent / "ilac_kurallari.json"
+        self.ilac_kurallari: Optional[dict] = self._ilac_kurallarini_yukle()
         # Yükleme özeti: {"morfoloji": n, "aralik": n, "ocr_l1_hatasi": n}
         self.atlanan_kayitlar: Dict[str, int] = {neden: 0 for neden in _ATLAMA_KALIPLARI}
         # Noktasız yedek arama: 'E116' -> 'E11.6'. Belirsiz anahtarlar None tutulur.
@@ -252,17 +273,134 @@ class SutKuralMotoru:
                 "'sut_rules.json' dosyasını proje klasörüne koyun."
             )
         with open(self.kural_yolu, "r", encoding="utf-8-sig") as f:
-            return json.load(f)
+            veri = json.load(f)
+        # required_lab_tests[].ihlal_durumu: eşik ihlalinin sonucu (varsayılan KESINTI_RISKI)
+        for grup in veri.get("drug_groups", []):
+            for test in grup.get("required_lab_tests", []):
+                if test.get("ihlal_durumu", "KESINTI_RISKI") not in _IHLAL_DURUMLARI:
+                    raise ValueError(
+                        f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
+                        f"'ihlal_durumu' {sorted(_IHLAL_DURUMLARI)} değerlerinden biri olmalı."
+                    )
+        return veri
 
     def _tatilleri_yukle(self) -> frozenset:
-        """resmi_tatiller.json: "YYYY-AA-GG" dizgilerinden oluşan liste. Dosya yoksa boş küme."""
+        """
+        resmi_tatiller.json iki biçimde okunur:
+          yeni: {"kapsanan_yillar": [2026], "tam_gun": [...], "yarim_gun": [...], "kaynak": "..."}
+          eski: ["2026-10-29", ...]  -> tam gün listesi; kapsanan yıllar = listedeki tarihlerin yılları
+        Tam gün tatilleri döndürür; yarım günleri, kapsanan yılları ve kaynağı nesneye yazar.
+        Dosya yoksa hiçbir yıl kapsanmaz.
+        """
         if not self.tatil_yolu.exists():
             return frozenset()
         with open(self.tatil_yolu, "r", encoding="utf-8-sig") as f:
             veri = json.load(f)
-        if not isinstance(veri, list):
-            raise ValueError(f"{self.tatil_yolu.name} bir tarih listesi olmalı (örn. [\"2026-10-29\"]).")
-        return frozenset(date.fromisoformat(str(t)) for t in veri)
+        ad = self.tatil_yolu.name
+
+        def tarihler(liste, alan: str) -> frozenset:
+            if not isinstance(liste, list):
+                raise ValueError(f"{ad}: '{alan}' tarih listesi olmalı (örn. [\"2026-10-29\"]).")
+            return frozenset(date.fromisoformat(str(t)) for t in liste)
+
+        if isinstance(veri, list):  # eski biçim
+            tam = tarihler(veri, "liste")
+            self.tatil_yillari = frozenset(t.year for t in tam)
+            return tam
+        if not isinstance(veri, dict):
+            raise ValueError(f"{ad}: nesne ya da tarih listesi olmalı.")
+        yillar = veri.get("kapsanan_yillar")
+        if (not isinstance(yillar, list) or not yillar
+                or not all(isinstance(y, int) and not isinstance(y, bool) for y in yillar)):
+            raise ValueError(f"{ad}: 'kapsanan_yillar' boş olmayan tam sayı listesi olmalı.")
+        tam = tarihler(veri.get("tam_gun", []), "tam_gun")
+        yarim = tarihler(veri.get("yarim_gun", []), "yarim_gun")
+        disarida = sorted({t.year for t in tam | yarim} - set(yillar))
+        if disarida:
+            raise ValueError(f"{ad}: {disarida} yılındaki tarihler 'kapsanan_yillar' içinde değil.")
+        if tam & yarim:
+            raise ValueError(f"{ad}: aynı tarih hem tam hem yarım gün olamaz.")
+        # Hafta sonuna düşen tatil/arife hata değildir: iş günü hesabında zaten etkisizdir.
+        kaynak = veri.get("kaynak")
+        if kaynak is not None and not isinstance(kaynak, str) and not (
+                isinstance(kaynak, dict)
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in kaynak.items())):
+            raise ValueError(f"{ad}: 'kaynak' metin ya da yıla göre metin nesnesi olmalı.")
+        self.yarim_gunler = yarim
+        self.tatil_yillari = frozenset(yillar)
+        self.tatil_kaynagi = kaynak
+        return tam
+
+    def _tatil_kaynak_notu(self, yillar: range) -> str:
+        """Sayım aralığındaki yılların kaynak notları (yıl bazlı kaynakta yalnız ilgili yıllar)."""
+        if isinstance(self.tatil_kaynagi, dict):
+            return "".join(f" Tatil listesi kaynağı ({y}): {self.tatil_kaynagi[str(y)]}."
+                           for y in yillar if str(y) in self.tatil_kaynagi)
+        return f" Tatil listesi: {self.tatil_kaynagi}." if self.tatil_kaynagi else ""
+
+    def _ilac_kurallarini_yukle(self) -> Optional[dict]:
+        """
+        ilac_kurallari.json'u yükler ve biçimini denetler (hatalı dosya açılışta ValueError).
+        Tanımsız alanlar null olabilir; o alanın kontrolü UYARI üretir.
+        """
+        if not self.ilac_yolu.exists():
+            logger.warning("%s bulunamadı; ilaç bazlı kurallar devre dışı.", self.ilac_yolu.name)
+            return None
+        with open(self.ilac_yolu, "r", encoding="utf-8-sig") as f:
+            veri = json.load(f)
+        ad = self.ilac_yolu.name
+        if not isinstance(veri, dict) or not isinstance(veri.get("ilaclar"), list):
+            raise ValueError(f"{ad}: 'ilaclar' listesi olan bir nesne olmalı.")
+        yasakli = veri.get("yasakli_icd_onekleri", [])
+        if not isinstance(yasakli, list) or not all(isinstance(x, str) and x.strip() for x in yasakli):
+            raise ValueError(f"{ad}: 'yasakli_icd_onekleri' dizgi listesi olmalı.")
+        kodlar = set()
+        for i, t in enumerate(veri["ilaclar"]):
+            yer = f"{ad} ilaclar[{i}]"
+            if not isinstance(t, dict) or not t.get("ilac_kodu") or t["ilac_kodu"] in kodlar:
+                raise ValueError(f"{yer}: benzersiz 'ilac_kodu' gerekli.")
+            kodlar.add(t["ilac_kodu"])
+            anahtar = t.get("anahtar_kelimeler")
+            if not isinstance(anahtar, list) or not anahtar or not all(isinstance(k, str) and k.strip() for k in anahtar):
+                raise ValueError(f"{yer}: 'anahtar_kelimeler' boş olmayan dizgi listesi olmalı.")
+            for alan in ("guc_mg", "max_gunluk_tablet"):
+                d = t.get(alan)
+                if d is not None and (isinstance(d, bool) or not isinstance(d, (int, float)) or d <= 0):
+                    raise ValueError(f"{yer}: '{alan}' pozitif sayı ya da null olmalı.")
+            kutu = t.get("kutu_secenekleri")
+            if kutu is not None and (not isinstance(kutu, list) or not kutu
+                                     or not all(isinstance(k, int) and not isinstance(k, bool) and k > 0 for k in kutu)):
+                raise ValueError(f"{yer}: 'kutu_secenekleri' pozitif tam sayı listesi ya da null olmalı.")
+            for alan in ("izinli_icd_onekleri", "izinli_branslar"):
+                d = t.get(alan)
+                if alan == "izinli_branslar" and d == TUM_HEKIMLER:
+                    continue  # özel değer: tüm hekimler reçete edebilir
+                if d is not None and (not isinstance(d, list) or not all(isinstance(x, str) and x.strip() for x in d)):
+                    raise ValueError(f"{yer}: '{alan}' dizgi listesi ya da null olmalı"
+                                     + (f" (ya da \"{TUM_HEKIMLER}\")." if alan == "izinli_branslar" else "."))
+                if alan == "izinli_branslar" and d is not None and TUM_HEKIMLER in d:
+                    raise ValueError(f"{yer}: \"{TUM_HEKIMLER}\" liste içinde değil, tek başına yazılmalı.")
+            if t.get("rapor_gerekli") is not None and not isinstance(t.get("rapor_gerekli"), bool):
+                raise ValueError(f"{yer}: 'rapor_gerekli' true, false ya da null olmalı.")
+        return veri
+
+    def ilac_tanimi_bul(self, ilac_adi: str) -> List[dict]:
+        """
+        İlaç adına uyan ilaç bazlı tanımlar. Eşleşme: anahtar kelimelerden biri adda geçmeli ve
+        tanımda guc_mg varsa ilaç adındaki TEK mg değeri ona eşit olmalı ('Glifor 1000 mg').
+        """
+        if not self.ilac_kurallari:
+            return []
+        ad = _normalize(ilac_adi)
+        guclar = {_sayi(x) for x in _ILAC_MG.findall(ilac_adi or "")}
+        eslesen = []
+        for t in self.ilac_kurallari["ilaclar"]:
+            if not any(_normalize(k) in ad for k in t["anahtar_kelimeler"]):
+                continue
+            if t.get("guc_mg") is not None and guclar != {float(t["guc_mg"])}:
+                continue
+            eslesen.append(t)
+        return eslesen
 
     # -------------------------------------------------------------- Yardımcılar
     def icd_sorgula(self, kod: str) -> Optional[Tuple[str, str]]:
@@ -338,6 +476,9 @@ class SutKuralMotoru:
         sonuclar.append(self._kontrol_recete_gecerlilik(girdi))
         sonuclar.extend(self._kontrol_rapor_suresi(girdi))
         sonuclar.extend(self._kontrol_doz(girdi))
+        # İlaç bazlı kurallar (ilac_kurallari.json): grup tanımı olsun olmasın uygulanır.
+        sonuclar.extend(self._kontrol_yasakli_icd(girdi))
+        sonuclar.extend(self._kontrol_ilac_bazli(girdi, icd_kaydi))
 
         if grup_kodu is None:
             sonuclar.append(_sonuc(
@@ -421,13 +562,16 @@ class SutKuralMotoru:
         )
 
     @staticmethod
+    def _brans_yetkili_mi(hekim_brans: str, izinli_ham: List[str]) -> bool:
+        brans = _normalize(hekim_brans)
+        return any(brans == b or b in brans for b in (_normalize(x) for x in izinli_ham))
+
+    @staticmethod
     def _kontrol_brans(girdi: ReceteGirdi, grup: dict) -> List[SutKuralSonuc]:
         izinli_ham = grup.get("required_doctor_specialties", [])
         if not izinli_ham:
             return []
-        brans = _normalize(girdi.hekim_brans)
-        izinli = [_normalize(b) for b in izinli_ham]
-        if any(brans == b or b in brans for b in izinli):
+        if SutKuralMotoru._brans_yetkili_mi(girdi.hekim_brans, izinli_ham):
             return [_sonuc(
                 "HEKIM_BRANS", "Hekim Branş Kısıtı", "UYGUN",
                 f"'{girdi.hekim_brans}' branşı bu ilaç için yetkili.",
@@ -458,31 +602,57 @@ class SutKuralMotoru:
             )
 
         n = self.kural_seti.get("recete_gecerlilik_is_gunu")
-        sayim = self.kural_seti.get("gun_sayimi_baslangici")
-        if isinstance(n, bool) or not isinstance(n, int) or n < 1 or sayim not in _GUN_SAYIMLARI:
+        sayim = self.kural_seti.get("gun_sayimi_baslangici", "ikisi")
+        yarim_sayilir = self.kural_seti.get("yarim_gun_is_gunu_sayilir")
+        if (isinstance(n, bool) or not isinstance(n, int) or n < 1
+                or sayim not in _SAYIM_AYARLARI or not isinstance(yarim_sayilir, bool)):
             return _sonuc(
                 kod, ad, "UYARI",
                 "Reçete geçerlilik süresi sut_rules.json'da tanımlı değil veya geçersiz "
-                "('recete_gecerlilik_is_gunu', 'gun_sayimi_baslangici').",
+                "('recete_gecerlilik_is_gunu', 'gun_sayimi_baslangici', 'yarim_gun_is_gunu_sayilir').",
                 "Kural dosyasını kontrol edin.",
             )
 
-        ayni_gun = _GUN_SAYIMLARI[sayim]
-        son = is_gunu_ekle(recete, n, self.tatiller, ayni_gun)
-        notlar = (
-            f"Süre {n} iş günü ({ECZACI_BEYANI}); sayım "
-            f"{'reçete gününden' if ayni_gun else 'reçeteden sonraki günden'} başlar."
-        )
-        if not self.tatiller:
-            notlar += " Resmi tatil listesi tanımlı değil, yalnızca hafta sonu hariç tutuldu."
-        bilgi = (
-            f"Reçete {_tarih_yaz(recete)}, teslim {_tarih_yaz(teslim)}; "
-            f"son geçerli teslim günü {_tarih_yaz(son)}. {notlar}"
-        )
-        if teslim <= son:
+        # Yarım gün (arife) mesai olduğu için iş günü sayılır; ayar false ise tatil sayılır.
+        tatiller = self.tatiller if yarim_sayilir else self.tatiller | self.yarim_gunler
+        yontemler = _SAYIM_AYARLARI[sayim]
+        sonlar = {y: is_gunu_ekle(recete, n, tatiller, y == "B") for y in yontemler}
+        en_gec = max(sonlar.values())
+
+        if len(yontemler) == 2:
+            son_metni = (f"son geçerli teslim günü A ({_YONTEM_ADI['A']}): {_tarih_yaz(sonlar['A'])}, "
+                         f"B ({_YONTEM_ADI['B']}): {_tarih_yaz(sonlar['B'])}")
+        else:
+            y = yontemler[0]
+            son_metni = f"son geçerli teslim günü {_tarih_yaz(sonlar[y])} (yöntem: {_YONTEM_ADI[y]})"
+        notlar = f"Süre {n} iş günü ({ECZACI_BEYANI})."
+        pencere_yarim = sorted(g for g in self.yarim_gunler if recete <= g <= en_gec)
+        if pencere_yarim:
+            notlar += (f" Yarım gün (arife) {', '.join(g.isoformat() for g in pencere_yarim)} "
+                       f"{'iş günü' if yarim_sayilir else 'tatil'} sayıldı (doğrulanacak).")
+        notlar += self._tatil_kaynak_notu(range(recete.year, en_gec.year + 1))
+        bilgi = f"Reçete {_tarih_yaz(recete)}, teslim {_tarih_yaz(teslim)}; {son_metni}. {notlar}"
+
+        # Sayım penceresi (reçete .. en geç son gün) tatil listesinin kapsamadığı bir yıla
+        # düşüyorsa sessizce "tatil yok" sayılmaz: sonuç kesin değil.
+        eksik = sorted(set(range(recete.year, en_gec.year + 1)) - self.tatil_yillari)
+        if eksik:
+            yil = ", ".join(map(str, eksik))
+            return _sonuc(kod, ad, "UYARI",
+                          f"Tatil listesi bu yıl için tanımlı değil ({yil}); süre yalnızca hafta sonu "
+                          f"ve bilinen tatiller hariç tutularak hesaplandı, kesin değil. {bilgi}",
+                          f"resmi_tatiller.json'a {yil} tatillerini ekleyin.")
+
+        uygun = [y for y in yontemler if teslim <= sonlar[y]]
+        if len(uygun) == len(yontemler):
             return _sonuc(kod, ad, "UYGUN", bilgi)
-        return _sonuc(kod, ad, "KESINTI_RISKI", f"Reçetenin süresi dolmuş. {bilgi}",
-                      "Hekimden yeni reçete isteyin.")
+        if not uygun:
+            return _sonuc(kod, ad, "KESINTI_RISKI", f"Reçetenin süresi dolmuş. {bilgi}",
+                          "Hekimden yeni reçete isteyin.")
+        return _sonuc(kod, ad, "UYARI",
+                      f"Sayım yöntemi eczacıyla doğrulanmalı: teslim A yöntemine göre süre içinde, "
+                      f"B yöntemine göre süre dolmuş. {bilgi}",
+                      "Reçete gününün sayılıp sayılmadığını eczacıyla doğrulayın.")
 
     @staticmethod
     def _kontrol_rapor_suresi(girdi: ReceteGirdi) -> List[SutKuralSonuc]:
@@ -512,6 +682,159 @@ class SutKuralMotoru:
         return [_sonuc(kod, ad, "KESINTI_RISKI",
                        f"Reçete tarihi {recete.isoformat()}, {aralik} dışında.",
                        "Reçete tarihini kapsayan geçerli bir rapor isteyin.")]
+
+    @staticmethod
+    def _recete_gunluk_tableti(girdi: ReceteGirdi) -> Tuple[Optional[float], str]:
+        """Reçetedeki günlük tablet: çevrilebilen doz şeması, yoksa gunluk_doz alanı."""
+        if girdi.doz_semasi:
+            cozulen = doz_semasindan_gunluk_tablet(girdi.doz_semasi.strip(), girdi.ilac_adi)
+            if cozulen is not None:
+                return cozulen, "doz şeması"
+        if girdi.gunluk_doz is not None:
+            return girdi.gunluk_doz, "günlük doz alanı"
+        return None, ""
+
+    def _kontrol_yasakli_icd(self, girdi: ReceteGirdi) -> List[SutKuralSonuc]:
+        """ilac_kurallari.json'daki yasakli_icd_onekleri; liste boşsa kontrol üretilmez."""
+        yasakli = (self.ilac_kurallari or {}).get("yasakli_icd_onekleri") or []
+        if not yasakli:
+            return []
+        kod = _icd_normalize(girdi.icd_kodu)
+        eslesen = [p for p in yasakli if kod.startswith(_icd_normalize(p))]
+        if eslesen:
+            return [_sonuc(
+                "YASAKLI_ICD", "Yasaklı Tanı Kodu", "KESINTI_RISKI",
+                f"{girdi.icd_kodu.strip().upper()} tanısı reçetede kullanılamayacak kodlar listesinde "
+                f"({', '.join(eslesen)}; {ECZACI_BEYANI}).",
+                "Reçeteyi hastalık tanısıyla yazdırın.",
+            )]
+        return [_sonuc("YASAKLI_ICD", "Yasaklı Tanı Kodu", "UYGUN",
+                       f"{girdi.icd_kodu.strip().upper()} yasaklı tanı kodları listesinde değil.")]
+
+    def _kontrol_ilac_bazli(
+        self, girdi: ReceteGirdi, icd_kaydi: Optional[Tuple[str, str]]
+    ) -> List[SutKuralSonuc]:
+        """İlaç bazlı tanımdan doz, kutu, ICD, branş ve rapor kontrolleri. Tanımsız alan UYARI."""
+        if self.ilac_kurallari is None:
+            return []  # dosya yok: özellik devre dışı
+        tanimlar = self.ilac_tanimi_bul(girdi.ilac_adi)
+        ad = "İlaç Bazlı Tanım"
+        if not tanimlar:
+            return [_sonuc(
+                "ILAC_BAZLI_TANIM", ad, "UYARI",
+                "İlaç bazlı tanım yok; yalnızca grup kuralları uygulandı.",
+                "İlacın doz, kutu, tanı, branş ve rapor kurallarını manuel kontrol edin.",
+            )]
+        if len(tanimlar) > 1:
+            return [_sonuc(
+                "ILAC_BAZLI_TANIM", ad, "UYARI",
+                "İlaç adı birden fazla ilaç bazlı tanımla eşleşti "
+                f"({', '.join(t['ilac_kodu'] for t in tanimlar)}); ilaç bazlı kurallar uygulanmadı.",
+                "İlaç adını güç (mg) bilgisiyle birlikte tam yazın.",
+            )]
+
+        t = tanimlar[0]
+        kod = t["ilac_kodu"]
+        sonuclar = [_sonuc("ILAC_BAZLI_TANIM", ad, "UYGUN",
+                           f"İlaç bazlı tanım: {kod} ({t.get('not') or ECZACI_BEYANI}).")]
+
+        def tanimsiz(kural_kodu: str, kural_adi: str, alan: str) -> SutKuralSonuc:
+            return _sonuc(kural_kodu, kural_adi, "UYARI",
+                          f"{kod} için '{alan}' tanımlı değil; bu kontrol yapılamadı.",
+                          f"ilac_kurallari.json'da {kod} için '{alan}' alanını doldurun.")
+
+        # Maksimum günlük doz (tablet)
+        k_ad = "İlaç Bazlı Maksimum Günlük Doz"
+        en_fazla = t.get("max_gunluk_tablet")
+        tablet, kaynak = self._recete_gunluk_tableti(girdi)
+        if en_fazla is None:
+            sonuclar.append(tanimsiz("MAX_GUNLUK_DOZ", k_ad, "max_gunluk_tablet"))
+        elif tablet is None:
+            sonuclar.append(_sonuc("MAX_GUNLUK_DOZ", k_ad, "UYARI",
+                                   "Reçetedeki günlük tablet sayısı belirlenemediği için "
+                                   f"{kod} doz sınırı kontrol edilemedi.",
+                                   "Doz şemasını veya günlük dozu girin."))
+        elif tablet > en_fazla + 1e-9:
+            sonuclar.append(_sonuc("MAX_GUNLUK_DOZ", k_ad, "KESINTI_RISKI",
+                                   f"Reçetede günde {tablet:g} tablet ({kaynak}); {kod} için en fazla "
+                                   f"{en_fazla:g} ({ECZACI_BEYANI}).",
+                                   "Günlük dozu sınır içinde olacak şekilde düzenletin."))
+        else:
+            sonuclar.append(_sonuc("MAX_GUNLUK_DOZ", k_ad, "UYGUN",
+                                   f"Reçetede günde {tablet:g} tablet ({kaynak}); {kod} sınırı "
+                                   f"{en_fazla:g} ({ECZACI_BEYANI})."))
+
+        # Kutu adedi
+        k_ad = "Kutu Adedi"
+        secenekler = t.get("kutu_secenekleri")
+        if secenekler is None:
+            sonuclar.append(tanimsiz("KUTU_ADEDI", k_ad, "kutu_secenekleri"))
+        elif girdi.kutu_adedi is None:
+            sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYARI",
+                                   f"Kutu adedi girilmedi; {kod} için kutu seçenekleri: "
+                                   f"{', '.join(map(str, secenekler))} ({ECZACI_BEYANI}).",
+                                   "'kutu_adedi' alanını doldurun."))
+        elif girdi.kutu_adedi in secenekler:
+            sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "UYGUN",
+                                   f"{girdi.kutu_adedi}'lik kutu, {kod} kutu seçenekleri arasında "
+                                   f"({', '.join(map(str, secenekler))}; {ECZACI_BEYANI})."))
+        else:
+            sonuclar.append(_sonuc("KUTU_ADEDI", k_ad, "KESINTI_RISKI",
+                                   f"{girdi.kutu_adedi}'lik kutu {kod} için tanımlı değil; seçenekler: "
+                                   f"{', '.join(map(str, secenekler))} ({ECZACI_BEYANI}).",
+                                   "Reçetedeki kutu adedini kontrol edin."))
+
+        # İlaç-tanı uyumu
+        k_ad = "İlaç Bazlı Tanı Uyumu"
+        izinli_icd = t.get("izinli_icd_onekleri")
+        if izinli_icd is None:
+            sonuclar.append(tanimsiz("ILAC_ICD", k_ad, "izinli_icd_onekleri"))
+        elif icd_kaydi is not None:  # geçersiz kod zaten ICD_GECERLILIK'te kesinti
+            icd = _icd_normalize(girdi.icd_kodu)
+            if any(icd.startswith(_icd_normalize(p)) for p in izinli_icd):
+                sonuclar.append(_sonuc("ILAC_ICD", k_ad, "UYGUN",
+                                       f"{girdi.icd_kodu.strip().upper()} tanısı {kod} için uygun."))
+            else:
+                sonuclar.append(_sonuc("ILAC_ICD", k_ad, "KESINTI_RISKI",
+                                       f"{girdi.icd_kodu.strip().upper()} tanısı {kod} için tanımlı değil "
+                                       f"({ECZACI_BEYANI}).",
+                                       f"İzinli tanı önekleri: {', '.join(izinli_icd)}"))
+
+        # Hekim branşı
+        k_ad = "İlaç Bazlı Branş Kısıtı"
+        izinli_brans = t.get("izinli_branslar")
+        if izinli_brans is None:
+            sonuclar.append(tanimsiz("ILAC_BRANS", k_ad, "izinli_branslar"))
+        elif izinli_brans == TUM_HEKIMLER:
+            sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
+                                   f"{kod}: bu ilaç tüm hekimlerce reçete edilebilir "
+                                   "(SUT 4.2.38, doğrulanacak)."))
+        elif self._brans_yetkili_mi(girdi.hekim_brans, izinli_brans):
+            sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
+                                   f"'{girdi.hekim_brans}' branşı {kod} için yetkili."))
+        else:
+            sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "KESINTI_RISKI",
+                                   f"'{girdi.hekim_brans}' branşı {kod} için yetkili değil ({ECZACI_BEYANI}).",
+                                   f"Yetkili branşlar: {', '.join(izinli_brans)}"))
+
+        # Rapor gerekliliği
+        k_ad = "İlaç Bazlı Rapor Gerekliliği"
+        gerekli = t.get("rapor_gerekli")
+        if gerekli is None:
+            sonuclar.append(tanimsiz("ILAC_RAPOR", k_ad, "rapor_gerekli"))
+        elif gerekli is False:
+            sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "UYGUN", f"{kod} için rapor gerekmiyor ({ECZACI_BEYANI})."))
+        elif girdi.rapor_var is None:
+            sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "UYARI",
+                                   f"{kod} için rapor gerekli ({ECZACI_BEYANI}); rapor durumu belirtilmedi.",
+                                   "'rapor_var' alanını doldurun."))
+        elif girdi.rapor_var:
+            sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "UYGUN", f"{kod} için rapor gerekli ve rapor var."))
+        else:
+            sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "KESINTI_RISKI",
+                                   f"{kod} için rapor gerekli ({ECZACI_BEYANI}); reçetede rapor yok.",
+                                   "Hekimden ilaç kullanım raporu isteyin."))
+        return sonuclar
 
     @staticmethod
     def _kontrol_doz(girdi: ReceteGirdi) -> List[SutKuralSonuc]:
@@ -608,9 +931,14 @@ class SutKuralMotoru:
         girdi: ReceteGirdi, grup: dict, degerler: Dict[str, Optional[float]]
     ) -> List[SutKuralSonuc]:
         sonuclar: List[SutKuralSonuc] = []
-        # Tahlil geçerliliğinin referans tarihi: reçete tarihi, yoksa bugün.
-        referans = girdi.recete_tarihi or date.today()
-        referans_adi = "reçete tarihi" if girdi.recete_tarihi else "bugün"
+        # Tahlil geçerliliğinin referans tarihi: rapor başlangıç tarihi, yoksa reçete tarihi,
+        # o da yoksa bugün (SUT'ta tahlil geçerliliği genelde rapor tarihine göre aranır).
+        if girdi.rapor_baslangic_tarihi:
+            referans, referans_adi = girdi.rapor_baslangic_tarihi, "rapor başlangıç tarihi"
+        elif girdi.recete_tarihi:
+            referans, referans_adi = girdi.recete_tarihi, "reçete tarihi"
+        else:
+            referans, referans_adi = date.today(), "bugün"
 
         for test in grup.get("required_lab_tests", []):
             ad = test["test_name"]
@@ -655,9 +983,12 @@ class SutKuralMotoru:
                     f"{ad} = {deger:g} (eşik >= {esik}) koşulu sağlanıyor.",
                 ))
             else:
+                # Eşik ihlalinin sonucu JSON'dan: ihlal_durumu (varsayılan KESINTI_RISKI).
+                ihlal = test.get("ihlal_durumu", "KESINTI_RISKI")
+                not_ = " Bu eşik SUT metninde doğrulanmadı." if ihlal == "UYARI" else ""
                 sonuclar.append(_sonuc(
-                    kod, kural_adi, "KESINTI_RISKI",
-                    f"{ad} = {deger:g}, eşik değer ({esik}) altında.",
+                    kod, kural_adi, ihlal,
+                    f"{ad} = {deger:g}, eşik değer ({esik}) altında.{not_}",
                     "Hekimle görüşüp güncel laboratuvar sonucunu doğrulayın.",
                 ))
 
@@ -689,9 +1020,11 @@ class SutKuralMotoru:
                             f"{tarih_bilgisi}.",
                         ))
                     else:
+                        # Süre doğrulanmadığı için aşım kesinti değil uyarı
                         sonuclar.append(_sonuc(
-                            f"{kod}_GECERLILIK", gecerlilik_adi, "KESINTI_RISKI",
-                            f"{tarih_bilgisi}; süre dolmuş.",
+                            f"{kod}_GECERLILIK", gecerlilik_adi, "UYARI",
+                            f"{tarih_bilgisi}; süre dolmuş. SUT'ta tahlil geçerliliği genelde "
+                            "rapor tarihine göre aranır; bu süre doğrulanmadı.",
                             "Güncel tarihli tahlil sonucu isteyin.",
                         ))
         return sonuclar

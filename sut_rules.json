@@ -2,8 +2,10 @@
   "sut_rules_version": "2026.1",
   "recete_gecerlilik_is_gunu": 4,
   "recete_gecerlilik_not": "eczacı beyanı, SUT ile doğrulanmadı",
-  "gun_sayimi_baslangici": "ertesi_gun",
-  "gun_sayimi_not": "Reçete günü sayılmaz, ertesi günden başlanır ('ertesi_gun'); 'ayni_gun' reçete gününü de sayar. Eczacıyla doğrulanacak.",
+  "gun_sayimi_baslangici": "ayni_gun_dahil",
+  "gun_sayimi_not": "eczacı beyanı; ikisi (A/B) UYARI modu artık varsayılan değil. 'ayni_gun_dahil': reçete günü 1. iş günü sayılır (Cuma yazılan reçetenin son teslim günü Çarşamba). Diğer değerler: 'ertesi_gun' (reçete günü sayılmaz), 'ikisi' (iki yöntem de hesaplanır, ayrışırsa UYARI).",
+  "yarim_gun_is_gunu_sayilir": true,
+  "yarim_gun_not": "Arife (yarım gün) mesai olduğu için iş günü sayılır; doğrulanacak.",
   "drug_groups": [
     {
       "group_code": "GRUP_A_DIABET",
@@ -11,17 +13,23 @@
       "drug_keywords": [
         "metformin", "gliklazid", "gliclazide", "glimepirid", "glimepiride",
         "sitagliptin", "vildagliptin", "linagliptin", "empagliflozin",
-        "dapagliflozin", "pioglitazon", "insulin", "glargin", "lantus"
+        "dapagliflozin", "pioglitazon", "insulin", "glargin", "lantus",
+        "forxiga", "jardiance", "galvus", "janumet", "diamicron",
+        "glifor", "matofin", "diaformin"
       ],
+      "drug_keywords_not": "forxiga, jardiance, galvus, janumet, diamicron, glifor, matofin, diaformin marka adları: eczacı beyanı / doğrulanmadı",
       "allowed_icd_prefixes": ["E10", "E11", "E12", "E13", "E14"],
-      "required_doctor_specialties": ["Dahiliye", "İç Hastalıkları", "Endokrinoloji"],
+      "required_doctor_specialties": [],
+      "required_doctor_specialties_not": "SUT 4.2.38 (1), doğrulanacak; analog insülin ve pioglitazon için branş kısıtı ilaç bazlı tanımlanacak",
       "max_daily_dose": 2,
       "max_prescription_days": 90,
       "required_lab_tests": [
         {
           "test_name": "HbA1c",
           "min_value": 7.0,
-          "validity_months": 6
+          "ihlal_durumu": "UYARI",
+          "validity_months": 6,
+          "validity_not": "validity_months örnek, doğrulanmadı"
         }
       ],
       "clinical_warnings": [
@@ -54,7 +62,9 @@
         {
           "test_name": "CRP",
           "min_value": 10.0,
-          "validity_months": 3
+          "ihlal_durumu": "UYARI",
+          "validity_months": 3,
+          "validity_not": "validity_months örnek, doğrulanmadı"
         }
       ],
       "clinical_warnings": [],

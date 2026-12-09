@@ -76,6 +76,19 @@ def sahte_csv(tmp_path) -> Path:
 
 
 @pytest.fixture
-def motor(sahte_csv) -> SutKuralMotoru:
-    """Sahte CSV + gerçek sut_rules.json ile kurulan kural motoru."""
-    return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=GERCEK_KURAL_YOLU)
+def motor(sahte_csv, tmp_path) -> SutKuralMotoru:
+    """
+    Sahte CSV + gerçek sut_rules.json ile kurulan kural motoru, İLAÇ BAZLI KURALLAR KAPALI.
+    İlaç bazlı katman tanımsız her ilaca ve tanımlı ilacın boş alanlarına UYARI ürettiği için
+    grup kurallarını sınayan testler onunla karışmasın diye ilac_kurallari.json verilmez
+    (dosya yoksa ilaç bazlı kontroller devre dışı). İlaç bazlı kurallar için: ilacli_motor.
+    """
+    return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=GERCEK_KURAL_YOLU,
+                          ilac_yolu=tmp_path / "ilac_kurallari_yok.json")
+
+
+@pytest.fixture
+def ilacli_motor(sahte_csv) -> SutKuralMotoru:
+    """Sahte CSV + gerçek sut_rules.json + gerçek ilac_kurallari.json."""
+    return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=GERCEK_KURAL_YOLU,
+                          ilac_yolu=GERCEK_KURAL_YOLU.parent / "ilac_kurallari.json")

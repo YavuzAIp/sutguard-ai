@@ -81,9 +81,10 @@ def test_tum_kurallar_uygun(motor):
     assert yanit.ilac_grubu == "GRUP_A_DIABET"
     assert yanit.cikarilan_klinik_degerler["HbA1c"] == pytest.approx(8.2)
     # MAX_GUNLUK_DOZ ve MAX_RECETE_SURESI artık üretilmiyor (grup düzeyi kontroller devre
-    # dışı); yerine reçete düzeyindeki RECETE_GECERLILIK geldi.
+    # dışı); yerine reçete düzeyindeki RECETE_GECERLILIK geldi. HEKIM_BRANS da artık yok:
+    # GRUP_A_DIABET'in branş listesi boş (SUT 4.2.38: metformin vb. tüm hekimlerce yazılır).
     beklenen = {
-        "ICD_GECERLILIK", "RECETE_GECERLILIK", "ILAC_TANI_UYUMU", "HEKIM_BRANS",
+        "ICD_GECERLILIK", "RECETE_GECERLILIK", "ILAC_TANI_UYUMU",
         "LAB_HBA1C", "LAB_HBA1C_GECERLILIK",
     }
     assert {s.kural_kodu for s in yanit.kural_sonuclari} == beklenen
@@ -110,8 +111,10 @@ def test_ilac_tani_uyumsuzlugu(motor):
     assert yanit.risk_seviyesi == "YUKSEK"
 
 
+# Branş testleri eskiden metformin (GRUP_A_DIABET) ile yapılıyordu. Bu grubun branş listesi
+# boşaltıldığı için (SUT 4.2.38) grup branş kuralı artık yalnız GRUP_B_ROMATOLOJI'de var.
 def test_yanlis_hekim_bransi(motor):
-    yanit = motor.analiz_et(metformin_girdi(hekim_brans="Kardiyoloji"))
+    yanit = motor.analiz_et(adalimumab_girdi(hekim_brans="Kardiyoloji"))
 
     assert tek_kural(yanit, "HEKIM_BRANS").durum == "KESINTI_RISKI"
     assert yanit.genel_durum == "KESINTI_RISKI"
@@ -119,8 +122,24 @@ def test_yanlis_hekim_bransi(motor):
 
 
 def test_brans_turkce_karakter_ve_harf_duyarsiz(motor):
-    yanit = motor.analiz_et(metformin_girdi(hekim_brans="iç hastaliklari"))
+    yanit = motor.analiz_et(adalimumab_girdi(hekim_brans="fiziksel tip ve rehabilitasyon"))
     assert tek_kural(yanit, "HEKIM_BRANS").durum == "UYGUN"
+
+
+@pytest.mark.parametrize("brans", ["Aile Hekimliği", "Kardiyoloji", "Genel Cerrahi"])
+def test_antidiyabetik_grubunda_brans_kisiti_yok(motor, brans):
+    # GRUP_A_DIABET.required_doctor_specialties boş: grup branş kuralı hiç üretilmez
+    yanit = motor.analiz_et(metformin_girdi(hekim_brans=brans))
+    assert kurallar(yanit, "HEKIM_BRANS") == []
+    assert yanit.genel_durum == "UYGUN"
+
+
+def test_antidiyabetik_brans_notu(motor):
+    grup = motor.gruplar["GRUP_A_DIABET"]
+    assert grup["required_doctor_specialties"] == []
+    assert grup["required_doctor_specialties_not"] == (
+        "SUT 4.2.38 (1), doğrulanacak; analog insülin ve pioglitazon için branş kısıtı "
+        "ilaç bazlı tanımlanacak")
 
 
 def test_brans_kisiti_olmayan_grup_brans_kurali_uretmez(motor):
@@ -131,11 +150,42 @@ def test_brans_kisiti_olmayan_grup_brans_kurali_uretmez(motor):
 
 # ------------------------------------------------------------------- HbA1c
 def test_hba1c_esik_altinda(motor):
+    # Eskiden KESINTI_RISKI'ydi. HbA1c girişinde ihlal_durumu "UYARI": eşik SUT metninde yok.
     yanit = motor.analiz_et(metformin_girdi(rapor_metni="HbA1c: 6,5 %"))
 
-    assert tek_kural(yanit, "LAB_HBA1C").durum == "KESINTI_RISKI"
-    assert yanit.genel_durum == "KESINTI_RISKI"
-    assert yanit.risk_seviyesi == "YUKSEK"
+    sonuc = tek_kural(yanit, "LAB_HBA1C")
+    assert sonuc.durum == "UYARI"
+    assert "Bu eşik SUT metninde doğrulanmadı." in sonuc.mesaj
+    assert yanit.genel_durum == "UYARI"
+    assert yanit.risk_seviyesi == "ORTA"
+
+
+@pytest.mark.parametrize("metin", ["CRP 4 mg/L", "CRP: 9,9"])
+def test_crp_esik_altinda_uyari(motor, metin):
+    # CRP girişinde de ihlal_durumu "UYARI"
+    yanit = motor.analiz_et(adalimumab_girdi(
+        rapor_metni=metin, gecmis_ilaclar=[{"ilac_adi": "Metformin 1000 mg", "kullanim_gun": 120}]))
+    sonuc = tek_kural(yanit, "LAB_CRP")
+    assert sonuc.durum == "UYARI" and "Bu eşik SUT metninde doğrulanmadı." in sonuc.mesaj
+    assert yanit.genel_durum == "UYARI"
+
+
+def test_ihlal_durumu_yoksa_varsayilan_kesinti():
+    # ihlal_durumu verilmemiş eşik testi eskisi gibi KESINTI_RISKI üretir
+    grup = {"required_lab_tests": [{"test_name": "HbA1c", "min_value": 7.0}]}
+    sonuc = SutKuralMotoru._kontrol_lab(metformin_girdi(), grup, {"HbA1c": 6.5})[0]
+    assert sonuc.durum == "KESINTI_RISKI" and "doğrulanmadı" not in sonuc.mesaj
+
+
+@pytest.mark.parametrize("deger", ["BILGI", "kesinti", None, 1])
+def test_ihlal_durumu_gecersizse_acilista_hata(sahte_csv, tmp_path, deger):
+    import json
+    veri = json.loads(GERCEK_KURAL_YOLU.read_text(encoding="utf-8"))
+    veri["drug_groups"][0]["required_lab_tests"][0]["ihlal_durumu"] = deger
+    yol = tmp_path / "kurallar.json"
+    yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="ihlal_durumu"):
+        SutKuralMotoru(sahte_csv, yol)
 
 
 def test_hba1c_metinde_yok(motor):
@@ -164,12 +214,21 @@ def test_hba1c_tam_sinir_degeri_uygun(motor, metin):
 
 
 # ------------------------------------------------------- Tahlil geçerlilik süresi
+# Süre aşımı eskiden KESINTI_RISKI veriyordu. validity_months değerleri örnek ve doğrulanmamış
+# olduğu için (SUT'ta tahlil geçerliliği genelde rapor tarihine göre aranır) aşım artık UYARI.
+# Aşağıdaki testlerde "süre dolmuş" beklentileri bu nedenle KESINTI_RISKI -> UYARI oldu.
+SURE_NOTU = "SUT'ta tahlil geçerliliği genelde rapor tarihine göre aranır; bu süre doğrulanmadı."
+ASIM = "UYARI"
+
+
 def test_tahlil_6_aydan_eski(motor):
     yanit = motor.analiz_et(metformin_girdi(tahlil_tarihi=date(2026, 4, 8)))  # 7 ay
 
-    assert tek_kural(yanit, "LAB_HBA1C_GECERLILIK").durum == "KESINTI_RISKI"
-    assert yanit.genel_durum == "KESINTI_RISKI"
-    assert yanit.risk_seviyesi == "YUKSEK"
+    sonuc = tek_kural(yanit, "LAB_HBA1C_GECERLILIK")
+    assert sonuc.durum == ASIM
+    assert SURE_NOTU in sonuc.mesaj and "süre dolmuş" in sonuc.mesaj
+    assert yanit.genel_durum == "UYARI"
+    assert yanit.risk_seviyesi == "ORTA"
 
 
 def test_tahlil_tam_6_ay_uygun_son_gun_dahil(motor):
@@ -183,23 +242,23 @@ def test_tahlil_tam_6_ay_uygun_son_gun_dahil(motor):
     assert yanit.risk_seviyesi == "DUSUK"
 
 
-def test_tahlil_6_ay_1_gun_eski_kesinti(motor):
+def test_tahlil_6_ay_1_gun_eski_uyari(motor):
     """
-    Eskiden _ay_farki tam ay saydığı için 6 ay + 1 gün (2026-05-07) "6 ay" sayılıp
-    UYGUN dönüyordu; bu test o yanlış davranışı belgeliyordu. Artık takvim tarihi
-    karşılaştırılıyor: son geçerlilik 2026-11-07 < bugün (2026-11-08) -> KESINTI_RISKI.
+    Takvim tarihi karşılaştırılıyor: son geçerlilik 2026-11-07 < referans (2026-11-08) ->
+    süre dolmuş. (Önce tam ay sayımı UYGUN veriyordu, sonra KESINTI_RISKI oldu; süre
+    doğrulanmadığı için artık UYARI.)
     """
     yanit = motor.analiz_et(metformin_girdi(tahlil_tarihi=date(2026, 5, 7)))
 
     sonuc = tek_kural(yanit, "LAB_HBA1C_GECERLILIK")
-    assert sonuc.durum == "KESINTI_RISKI"
+    assert sonuc.durum == ASIM
     assert "Tahlil geçerlilik sonu: 2026-11-07" in sonuc.mesaj
-    assert yanit.genel_durum == "KESINTI_RISKI"
+    assert yanit.genel_durum == "UYARI"
 
 
 @pytest.mark.parametrize(
     "bugun, beklenen",
-    [(date(2026, 2, 28), "UYGUN"), (date(2026, 3, 1), "KESINTI_RISKI")],
+    [(date(2026, 2, 28), "UYGUN"), (date(2026, 3, 1), ASIM)],
 )
 def test_tahlil_ay_sonu_tasmasi(motor, bugun, beklenen):
     # 2025-08-31 + 6 ay -> Şubat'ta 31 yok, 2026-02-28'e sabitlenir (2026 artık yıl değil).
@@ -217,10 +276,10 @@ def test_tahlil_ay_sonu_tasmasi(motor, bugun, beklenen):
     [
         # 31 Ağustos + 6 ay, artık yıla taşma -> 29 Şubat
         (date(2027, 8, 31), "2028-02-29", date(2028, 2, 29), "UYGUN"),
-        (date(2027, 8, 31), "2028-02-29", date(2028, 3, 1), "KESINTI_RISKI"),
+        (date(2027, 8, 31), "2028-02-29", date(2028, 3, 1), ASIM),
         # 29 Şubat'tan başlayan tahlil
         (date(2028, 2, 29), "2028-08-29", date(2028, 8, 29), "UYGUN"),
-        (date(2028, 2, 29), "2028-08-29", date(2028, 8, 30), "KESINTI_RISKI"),
+        (date(2028, 2, 29), "2028-08-29", date(2028, 8, 30), ASIM),
     ],
 )
 def test_tahlil_artik_yil(motor, tahlil, son_gun, bugun, beklenen):
@@ -236,13 +295,13 @@ def test_tahlil_artik_yil(motor, tahlil, son_gun, bugun, beklenen):
     [
         # 3 aylık CRP geçerliliği, bugün 2026-11-08
         (date(2026, 8, 8), "2026-11-08", date(2026, 11, 8), "UYGUN"),
-        (date(2026, 8, 7), "2026-11-07", date(2026, 11, 8), "KESINTI_RISKI"),
+        (date(2026, 8, 7), "2026-11-07", date(2026, 11, 8), ASIM),
         # Ay sonu taşması ve yıl geçişi: 30 Kasım + 3 ay -> 28 Şubat 2027
         (date(2026, 11, 30), "2027-02-28", date(2027, 2, 28), "UYGUN"),
-        (date(2026, 11, 30), "2027-02-28", date(2027, 3, 1), "KESINTI_RISKI"),
+        (date(2026, 11, 30), "2027-02-28", date(2027, 3, 1), ASIM),
         # Artık yıl: 30 Kasım 2027 + 3 ay -> 29 Şubat 2028
         (date(2027, 11, 30), "2028-02-29", date(2028, 2, 29), "UYGUN"),
-        (date(2027, 11, 30), "2028-02-29", date(2028, 3, 1), "KESINTI_RISKI"),
+        (date(2027, 11, 30), "2028-02-29", date(2028, 3, 1), ASIM),
     ],
 )
 def test_grup_b_crp_3_ay_gecerlilik(motor, tahlil, son_gun, bugun, beklenen):
@@ -278,9 +337,9 @@ def test_tahlil_tarihi_yok(motor):
     assert yanit.risk_seviyesi == "ORTA"
 
 
-@pytest.mark.parametrize("bugun, beklenen", [(date(2026, 2, 28), "UYGUN"), (date(2026, 3, 1), "KESINTI_RISKI")])
+@pytest.mark.parametrize("bugun, beklenen", [(date(2026, 2, 28), "UYGUN"), (date(2026, 3, 1), ASIM)])
 def test_tahlil_referansi_recete_yoksa_bugun(motor, bugunu_ayarla, bugun, beklenen):
-    # Reçete tarihi verilmezse tahlil geçerliliği eskisi gibi bugüne göre hesaplanır.
+    # Rapor başlangıç ve reçete tarihi verilmezse tahlil geçerliliği bugüne göre hesaplanır.
     bugunu_ayarla(bugun)
     yanit = motor.analiz_et(metformin_girdi(
         tahlil_tarihi=date(2025, 8, 31), recete_tarihi=None, teslim_tarihi=None))
@@ -295,13 +354,47 @@ def test_tahlil_referansi_recete_tarihi(motor):
     yanit = motor.analiz_et(metformin_girdi(
         tahlil_tarihi=date(2026, 5, 8), recete_tarihi=date(2026, 11, 9), teslim_tarihi=date(2026, 11, 9)))
     sonuc = tek_kural(yanit, "LAB_HBA1C_GECERLILIK")
-    assert sonuc.durum == "KESINTI_RISKI"
+    assert sonuc.durum == ASIM
     assert "referans: reçete tarihi 2026-11-09" in sonuc.mesaj
+
+
+def test_tahlil_referansi_rapor_baslangic_tarihi_oncelikli(motor):
+    # Tahlil 2026-05-07 -> son gün 2026-11-07. Reçete 2026-11-08'e göre süre dolmuş olurdu,
+    # ama rapor başlangıcı 2026-11-01 referans alındığı için UYGUN.
+    yanit = motor.analiz_et(metformin_girdi(
+        tahlil_tarihi=date(2026, 5, 7), rapor_baslangic_tarihi=date(2026, 11, 1),
+        rapor_bitis_tarihi=date(2027, 10, 31)))
+    sonuc = tek_kural(yanit, "LAB_HBA1C_GECERLILIK")
+    assert sonuc.durum == "UYGUN"
+    assert "referans: rapor başlangıç tarihi 2026-11-01" in sonuc.mesaj
+
+
+def test_tahlil_referansi_rapor_baslangicina_gore_dolmus(motor):
+    # Rapor 2026-11-08'de başlıyor, tahlil 2026-05-07 (son gün 11-07) -> süre dolmuş: UYARI
+    yanit = motor.analiz_et(metformin_girdi(
+        tahlil_tarihi=date(2026, 5, 7), recete_tarihi=date(2026, 11, 8),
+        rapor_baslangic_tarihi=date(2026, 11, 8), rapor_bitis_tarihi=date(2027, 11, 7)))
+    sonuc = tek_kural(yanit, "LAB_HBA1C_GECERLILIK")
+    assert sonuc.durum == "UYARI"
+    assert "referans: rapor başlangıç tarihi 2026-11-08" in sonuc.mesaj
+    assert SURE_NOTU in sonuc.mesaj
+    assert yanit.genel_durum == "UYARI"  # artık kesinti değil
+
+
+def test_tahlil_uygunsa_not_yok(motor):
+    sonuc = tek_kural(motor.analiz_et(metformin_girdi()), "LAB_HBA1C_GECERLILIK")
+    assert sonuc.durum == "UYGUN" and SURE_NOTU not in sonuc.mesaj
+
+
+def test_validity_months_ornek_notu(motor):
+    for grup_kodu in ("GRUP_A_DIABET", "GRUP_B_ROMATOLOJI"):
+        for test in motor.gruplar[grup_kodu]["required_lab_tests"]:
+            assert test["validity_not"] == "validity_months örnek, doğrulanmadı"
 
 
 @pytest.mark.parametrize(
     "gun_sayisi, tahlil, beklenen",
-    [(30, date(2026, 10, 9), "UYGUN"), (30, date(2026, 10, 8), "UYGUN"), (30, date(2026, 10, 7), "KESINTI_RISKI")],
+    [(30, date(2026, 10, 9), "UYGUN"), (30, date(2026, 10, 8), "UYGUN"), (30, date(2026, 10, 7), ASIM)],
 )
 def test_tahlil_validity_days_gun_bazli(gun_sayisi, tahlil, beklenen):
     # validity_days varsa gün bazlı: tahlil + 30 gün >= reçete tarihi (2026-11-07 son gün dahil)
@@ -495,8 +588,9 @@ def test_genel_durum_onceligi(durumlar, genel, risk):
 
 
 def test_kesinti_uyariyi_bastirir_uctan_uca(motor):
-    # Yanlış branş (KESINTI_RISKI) + HbA1c yok (UYARI)
-    yanit = motor.analiz_et(metformin_girdi(hekim_brans="Kardiyoloji", rapor_metni=None))
+    # Yanlış tanı (KESINTI_RISKI) + HbA1c yok (UYARI). Eskiden kesintiyi metformine yanlış
+    # branş veriyordu; antidiyabetik grubunda branş kısıtı kalmadığı için tanı uyumsuzluğu kullanıldı.
+    yanit = motor.analiz_et(metformin_girdi(icd_kodu="I10", rapor_metni=None))
     assert {s.durum for s in yanit.kural_sonuclari} >= {"KESINTI_RISKI", "UYARI"}
     assert yanit.genel_durum == "KESINTI_RISKI"
     assert yanit.risk_seviyesi == "YUKSEK"

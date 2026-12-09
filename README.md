@@ -110,6 +110,7 @@ seed_sentetik.py      30 sentetik hasta ve ilaç geçmişi yükler (yer tutucu v
 schema.sql            PostgreSQL şeması (db.py ile birebir; elle kurulum/inceleme için)
 sut_rules.json        İlaç grupları ve kural parametreleri (eşikler, süreler, izinli tanı/branşlar)
 resmi_tatiller.json   Reçete geçerlilik hesabında atlanacak resmi tatiller (başlangıçta boş)
+ilac_kurallari.json   İlaç bazlı kurallar (doz, kutu, tanı, branş, rapor) ve yasaklı tanı kodları
 icd10_kodlari.csv     ICD-10 kod listesi (PDF'ten dönüştürülmüş)
 convert_icd.py        ICD10_Codes_Table.pdf -> icd10_kodlari.csv dönüştürme betiği
 ICD10_Codes_Table.pdf Kaynak ICD-10 tablosu
@@ -121,6 +122,7 @@ tests/test_api.py     Endpoint ve arayüz testleri
 tests/test_rule_engine.py  Kural motoru testleri
 tests/test_nlp_engine.py   Klinik değer çıkarma testleri
 tests/test_recete_kurallari.py  Reçete geçerliliği, doz şeması, rapor ve LDL kuralları
+tests/test_ilac_kurallari.py    İlaç bazlı kurallar: yükleyici, eşleşme, doz, kutu, tanı, branş, rapor
 tests/test_db.py      Veritabanı testleri (SQLite bellek içi; PostgreSQL gerekmez)
 tests/test_istatistik.py   Anonim istatistik testleri (izinli sütunlar, maskeleme, hata yutma)
 ```
@@ -130,19 +132,64 @@ tests/test_istatistik.py   Anonim istatistik testleri (izinli sütunlar, maskele
 Eşik değerleri, gün sayıları, izinli ICD önekleri ve hekim branşları kodda değil
 **`sut_rules.json`** dosyasındadır; güncel değerler için o dosyaya bakın.
 
+### Doğrulanmamış varsayımlar
+
+- **Laboratuvar eşikleri:** HbA1c ≥ 7,0 ve CRP ≥ 10 örnek değerlerdir; SUT'ta bu eşikler
+  yoktur. SUT'taki gerekçe diyabette metformin/sülfonilüre ile kontrolsüzlük, biyolojik
+  ajanlarda DAS28 ya da BASDAİ ve sedimantasyon ya da yüksek CRP'dir. Bu yüzden bu iki testte
+  `ihlal_durumu: "UYARI"` kullanılır: eşik altı değer kesinti değil uyarı verir ve mesajda
+  "bu eşik SUT metninde doğrulanmadı" yazar. `ihlal_durumu` verilmeyen eşik testleri
+  `KESINTI_RISKI` üretir; statin LDL varlık kuralı kesinti riski olarak kalır.
+- **Grup B önceki ilaç şartı yer tutucudur:** Gerçek şart tanıya göre en az 3 farklı DMARD
+  (biri metotreksat) ya da 3 NSAİ'dir ve henüz uygulanmamıştır.
+- **Antidiyabetik branş kısıtı:** SUT 4.2.38 (1)'e göre metformin, sülfonilüre, alfa
+  glukozidaz inhibitörleri ve insan insülinleri tüm hekimlerce reçete edilir (doğrulanacak).
+  `GRUP_A_DIABET`'in branş listesi bu yüzden boştur; analog insülin ve pioglitazon için branş
+  kısıtı ilaç bazlı tanımlanacak.
+
 ### Eczacı beyanına dayanan kurallar (SUT ile doğrulanmadı)
 
 Aşağıdaki kurallar bir eczacının aktardığı uygulamaya dayanır. JSON'da ve kural mesajlarında
 "eczacı beyanı, SUT ile doğrulanmadı" notuyla işaretlidir.
 
-- **Reçete geçerliliği (`RECETE_GECERLILIK`):** Teslim, reçete tarihinden sonraki
+- **Reçete geçerliliği (`RECETE_GECERLILIK`):** Teslim, reçete tarihinden itibaren
   `recete_gecerlilik_is_gunu` iş günü içinde olmalı; son gün dahildir. İş günü = hafta içi ve
-  `resmi_tatiller.json` dışındaki günler. Teslim reçeteden önceyse tarih hatası (kesinti riski);
+  resmi tatil olmayan günler. Teslim reçeteden önceyse tarih hatası (kesinti riski);
   tarihlerden biri yoksa uyarı.
-  - **Sayım başlangıcı eczacıyla doğrulanacak:** `gun_sayimi_baslangici: "ertesi_gun"` reçete
-    gününü saymaz; `"ayni_gun"` reçete gününü (iş günüyse) de sayar.
-  - `resmi_tatiller.json` başlangıçta boş listedir (`[]`); biçim `["2026-10-29", ...]`. Boşken
-    mesajda "resmi tatil listesi tanımlı değil, yalnızca hafta sonu hariç tutuldu" yazar.
+  - **Sayım yöntemi (eczacı beyanı, SUT ile doğrulanmadı):** `gun_sayimi_baslangici:
+    "ayni_gun_dahil"` — reçete günü 1. iş günü sayılır. Cuma yazılan reçetenin son teslim
+    günü Çarşamba, Pazartesi yazılanınki Perşembe olur; son günden sonraki teslim kesinti riski.
+
+    | `gun_sayimi_baslangici` | Yöntem | Cuma reçetesinin son günü |
+    |---|---|---|
+    | `"ayni_gun_dahil"` (**şu anki ayar**; eski ad `"ayni_gun"`) | B: reçete günü dahil | Çarşamba |
+    | `"ertesi_gun"` | A: reçete günü sayılmaz, ertesi günden | Perşembe |
+    | `"ikisi"` | A ve B birlikte | ikisine göre de içinde: uygun · ikisine göre de geçmiş: kesinti riski · ayrışırsa uyarı ("sayım yöntemi eczacıyla doğrulanmalı", iki son gün yazılır) |
+
+    "ikisi" (A/B uyarı modu) önceden varsayılandı; eczacı beyanıyla B'ye geçildi, mod hâlâ
+    seçilebilir. Ayar JSON'da hiç yoksa kod yine "ikisi" ile çalışır.
+  - **Yarım gün (arife, doğrulanacak):** `yarim_gun_is_gunu_sayilir: true` ile mesai olduğu
+    kabul edilip iş günü sayılır; `false` yapılırsa tatil sayılır.
+  - **Resmi tatiller (doğrulanmadı):** `resmi_tatiller.json` şu an **2026 ve 2027** yıllarını
+    kapsar. Biçim:
+    `{"kapsanan_yillar": [...], "tam_gun": [...], "yarim_gun": [...], "kaynak": {"2026": "...", "2027": "..."}}`.
+
+    | Yıl | Kaynak (dosyadaki not) | Durum |
+    |---|---|---|
+    | 2026 | Resmi Gazete ilanıyla karşılaştırılacak | doğrulanmadı |
+    | 2027 | Diyanet dini günler takvimine atıf yapan haber siteleri ve 2429 sayılı Kanun; Diyanet ve Resmi Gazete ile karşılaştırılacak | doğrulanmadı |
+
+    - Kural mesajında yalnızca sayım aralığına düşen yılların kaynak notu gösterilir.
+    - Dini bayram tarihleri her yıl değişir; yeni yıl eklenirken Diyanet takvimi ve Resmi Gazete
+      ile karşılaştırılmalıdır.
+    - Hafta sonuna düşen tatil ya da arife (örn. 2027-05-15 Cumartesi) listede kalabilir; iş
+      günü hesabını etkilemez. Aynı güne denk gelen iki tatil (2027-05-19: Kurban Bayramı 4. gün
+      ve Gençlik Bayramı) tek giriştir.
+    - `kaynak` tek metin de olabilir. Eski düz liste biçimi (`["2026-10-29", ...]`) de okunur; o
+      durumda listedeki tarihlerin yılları kapsanmış sayılır.
+  - **Kapsanmayan yıl:** Sayım aralığı (reçete gününden en geç son güne kadar) listenin
+    kapsamadığı bir yıla düşerse (şu an 2028: örn. Aralık 2027 sonunda yazılıp 2028'e taşan
+    reçete) "tatil listesi bu yıl için tanımlı değil" uyarısı verilir; o yıl tatilsiz varsayılmaz.
 - **Grup düzeyi doz ve reçete süresi kontrolleri devre dışı:** `max_daily_dose` ve
   `max_prescription_days` alanları JSON'da duruyor ama okunmuyor (doz ilacın gücüne göre
   değişiyor; reçete süresi iş günü kuralıyla sınırlı).
@@ -152,6 +199,28 @@ Aşağıdaki kurallar bir eczacının aktardığı uygulamaya dayanır. JSON'da 
   yoksa kesinti riski, rapor metni hiç yoksa uyarı.
 - **Yıldızlı ICD kodları:** Hekimler yalnızca kodu girdiği için yıldızlı kayıtla eşleşme artık
   UYGUN; yıldız yalnızca bilgi olarak mesajda geçer.
+
+### İlaç bazlı kurallar (`ilac_kurallari.json`)
+
+Grup kurallarına ek olarak tek tek ilaçlar için tanım tutulur. Değerlerin hepsi eczacı
+beyanıdır, SUT ile doğrulanmadı.
+
+- **Eşleşme:** `anahtar_kelimeler`'den biri ilaç adında geçmeli ve tanımda `guc_mg` varsa ilaç
+  adındaki mg değeri ona eşit olmalı (örn. "Glifor 1000 mg"). Gücü yazılmamış ya da tanımda
+  olmayan bir güç ("Glifor 850 mg") eşleşmez.
+- **Tanımı olmayan ilaç:** Grup kurallarıyla değerlendirilmeye devam eder ve ek bir
+  `ILAC_BAZLI_TANIM` uyarısı ("ilaç bazlı tanım yok") alır.
+- **Kontroller:** `MAX_GUNLUK_DOZ` (`max_gunluk_tablet`), `KUTU_ADEDI` (`kutu_secenekleri`,
+  istekteki `kutu_adedi` ile), `ILAC_ICD` (`izinli_icd_onekleri`), `ILAC_BRANS`
+  (`izinli_branslar`), `ILAC_RAPOR` (`rapor_gerekli`). Alan `null` ise o kontrol uyarı verir.
+  `izinli_branslar` için özel değer `"TUM_HEKIMLER"` (liste değil, tek başına): branş kısıtı
+  yoktur, kontrol "bu ilaç tüm hekimlerce reçete edilebilir (SUT 4.2.38, doğrulanacak)" ile
+  uygun döner. Metformin 1000 mg ve 500 mg tanımlarında bu değer kullanılır.
+- **Yasaklı tanı kodları:** `yasakli_icd_onekleri` şu an boş liste; boşken kontrol üretilmez.
+  Hangi kodların ekleneceği belirlenmedi (CSV'deki muayene/kontrol Z kodları aday olarak
+  incelendi, eklenmedi).
+- `ilac_kurallari.json` hiç yoksa ilaç bazlı kontroller devre dışı kalır ve bir uyarı loglanır;
+  biçimi bozuksa servis açılışta hata verir.
 
 ### Doz şeması varsayımı (`DOZ_SEMASI`, `RAPOR_DOZ`)
 
@@ -175,4 +244,13 @@ Aşağıdaki kurallar bir eczacının aktardığı uygulamaya dayanır. JSON'da 
 ### Tahlil geçerliliği
 
 `required_lab_tests` içinde `validity_days` varsa süre gün olarak, yoksa `validity_months`
-(takvim ayı) olarak hesaplanır. Referans tarih `recete_tarihi`, yoksa bugündür.
+(takvim ayı) olarak hesaplanır.
+
+- **Süreler örnek, doğrulanmadı:** `sut_rules.json`'daki `validity_months` değerleri (HbA1c ve
+  CRP) örnektir; her testin yanında `validity_not: "validity_months örnek, doğrulanmadı"` yazar.
+  Sayıların kendisi için `sut_rules.json`'a bakın.
+- **Referans tarih:** `rapor_baslangic_tarihi` varsa o, yoksa `recete_tarihi`, o da yoksa
+  bugün. SUT'ta tahlil geçerliliği genelde rapor tarihine göre aranır.
+- **Süre aşımı uyarıdır, kesinti değil:** Süre doğrulanmadığı için aşım `UYARI` verir; mesajda
+  "SUT'ta tahlil geçerliliği genelde rapor tarihine göre aranır; bu süre doğrulanmadı" notu yer
+  alır. Tahlil tarihi girilmemişse de uyarı.

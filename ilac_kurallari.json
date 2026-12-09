@@ -1,0 +1,42 @@
+{
+  "_not": "İlaç bazlı kurallar. Tüm değerler eczacı beyanıdır, SUT ile doğrulanmadı. null = tanımlı değil: o kontrol UYARI üretir. Eşleşme: anahtar kelimelerden biri ilaç adında geçmeli ve guc_mg varsa ilaç adındaki mg değeri ona eşit olmalı.",
+  "yasakli_icd_onekleri": [],
+  "yasakli_icd_onekleri_not": "Boş liste: hangi tanı kodlarının yasaklanacağı henüz belirlenmedi. Aday muayene/kontrol Z kodları eklenmedi.",
+  "ilaclar": [
+    {
+      "ilac_kodu": "METFORMIN_1000",
+      "anahtar_kelimeler": ["metformin", "glifor", "diaformin"],
+      "guc_mg": 1000,
+      "max_gunluk_tablet": 3,
+      "kutu_secenekleri": null,
+      "izinli_icd_onekleri": null,
+      "izinli_branslar": "TUM_HEKIMLER",
+      "izinli_branslar_not": "SUT 4.2.38, doğrulanacak",
+      "rapor_gerekli": null,
+      "not": "eczacı beyanı, SUT ile doğrulanmadı"
+    },
+    {
+      "ilac_kodu": "METFORMIN_500",
+      "anahtar_kelimeler": ["metformin", "matofin"],
+      "guc_mg": 500,
+      "max_gunluk_tablet": 4,
+      "kutu_secenekleri": null,
+      "izinli_icd_onekleri": null,
+      "izinli_branslar": "TUM_HEKIMLER",
+      "izinli_branslar_not": "SUT 4.2.38, doğrulanacak",
+      "rapor_gerekli": null,
+      "not": "eczacı beyanı, SUT ile doğrulanmadı"
+    },
+    {
+      "ilac_kodu": "NEXIUM_40",
+      "anahtar_kelimeler": ["nexium"],
+      "guc_mg": 40,
+      "max_gunluk_tablet": null,
+      "kutu_secenekleri": [14, 28],
+      "izinli_icd_onekleri": null,
+      "izinli_branslar": null,
+      "rapor_gerekli": null,
+      "not": "eczacı beyanı, SUT ile doğrulanmadı"
+    }
+  ]
+}

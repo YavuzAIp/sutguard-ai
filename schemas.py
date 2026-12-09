@@ -75,6 +75,11 @@ class ReceteGirdi(BaseModel):
         default=None, max_length=50,
         description="Reçetedeki kullanım şeması: '3*1', '3x1', '3 x 1' veya '2*1000 mg'",
     )
+    kutu_adedi: Optional[int] = Field(
+        default=None, gt=0,
+        description="Reçetedeki kutunun tablet adedi (örn. 14'lük veya 28'lik kutu)",
+    )
+
     @field_validator("rapor_gunluk_doz", mode="before")
     @classmethod
     def _rapor_dozu_metne_cevir(cls, deger):

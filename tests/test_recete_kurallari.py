@@ -35,6 +35,9 @@ def _kural_dosyasi(tmp_path, **degisiklik):
     veri.update(degisiklik)
     yol = tmp_path / "kurallar.json"
     yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+    # Tatil dosyası kural dosyasının yanında aranır: gerçek resmi_tatiller.json'u da kopyala
+    gercek_tatil = GERCEK_KURAL_YOLU.parent / "resmi_tatiller.json"
+    (tmp_path / "resmi_tatiller.json").write_bytes(gercek_tatil.read_bytes())
     return yol
 
 
@@ -62,30 +65,98 @@ def test_is_gunu_ekle(baslangic, n, ayni_gun, tatiller, beklenen):
 
 
 # ----------------------------------------------------- RECETE_GECERLILIK
-def test_recete_4_is_gunu_son_gun_dahil(motor):
-    sonuc, yanit = _recete(motor, CUMA, PERSEMBE)
+# Varsayılan sayım artık "ayni_gun_dahil" (eczacı beyanı): reçete günü 1. iş günü sayılır,
+# Cuma yazılan reçetenin son teslim günü Çarşamba. Önceki varsayılan "ikisi" idi ve Perşembe
+# teslimi UYARI veriyordu; o davranış aşağıda "ikisi" ayarını açıkça seçen testlerde korunuyor.
+B_YONTEMI = "(yöntem: reçete günü dahil)"
+
+
+@pytest.fixture
+def ikisi_motor(sahte_csv, tmp_path):
+    """gun_sayimi_baslangici='ikisi' (A ve B birlikte; ayrışırsa UYARI) ile kurulan motor."""
+    return SutKuralMotoru(sahte_csv, _kural_dosyasi(tmp_path, gun_sayimi_baslangici="ikisi"))
+
+
+def test_gercek_ayar_ayni_gun_dahil(motor):
+    assert motor.kural_seti["gun_sayimi_baslangici"] == "ayni_gun_dahil"
+    assert "eczacı beyanı; ikisi (A/B) UYARI modu artık varsayılan değil" in motor.kural_seti["gun_sayimi_not"]
+
+
+def test_cuma_recete_carsamba_teslim_uygun(motor):
+    sonuc, yanit = _recete(motor, CUMA, CARSAMBA)
     assert sonuc.durum == "UYGUN"
-    assert "son geçerli teslim günü 2026-11-12 (Perşembe)" in sonuc.mesaj
+    assert f"son geçerli teslim günü 2026-11-11 (Çarşamba) {B_YONTEMI}" in sonuc.mesaj
     assert ECZACI_BEYANI in sonuc.mesaj
-    assert "reçeteden sonraki günden başlar" in sonuc.mesaj
     assert yanit.genel_durum == "UYGUN"
 
 
-def test_recete_5_is_gunu_kesinti(motor):
-    sonuc, yanit = _recete(motor, CUMA, SONRAKI_CUMA)
+def test_cuma_recete_persembe_teslim_kesinti(motor):
+    # Eskiden ("ikisi") UYARI'ydı; artık yalnız B uygulandığı için Perşembe süre dışı.
+    sonuc, yanit = _recete(motor, CUMA, PERSEMBE)
     assert sonuc.durum == "KESINTI_RISKI"
     assert sonuc.mesaj.startswith("Reçetenin süresi dolmuş.")
     assert yanit.genel_durum == "KESINTI_RISKI"
 
 
-@pytest.mark.parametrize("teslim", [CUMA, CUMARTESI, PAZAR, PAZARTESI])
-def test_recete_hafta_sonu_ve_ayni_gun_teslim_uygun(motor, teslim):
+def test_ikisi_modu_cuma_recete_persembe_uyari(ikisi_motor):
+    # "ikisi" seçilirse eski davranış: A (Perşembe) ve B (Çarşamba) ayrışır -> UYARI
+    sonuc, yanit = _recete(ikisi_motor, CUMA, PERSEMBE)
+    assert sonuc.durum == "UYARI"
+    assert "Sayım yöntemi eczacıyla doğrulanmalı" in sonuc.mesaj
+    assert "A (reçete günü sayılmadan): 2026-11-12 (Perşembe)" in sonuc.mesaj
+    assert "B (reçete günü dahil): 2026-11-11 (Çarşamba)" in sonuc.mesaj
+    assert yanit.genel_durum == "UYARI"
+    assert _recete(ikisi_motor, CUMA, CARSAMBA)[0].durum == "UYGUN"
+
+
+def test_cuma_recete_sonraki_cuma_teslim_kesinti(motor):
+    sonuc, yanit = _recete(motor, CUMA, SONRAKI_CUMA)  # Cuma + 7 gün: iki yönteme göre de geçmiş
+    assert sonuc.durum == "KESINTI_RISKI"
+    assert sonuc.mesaj.startswith("Reçetenin süresi dolmuş.")
+    assert yanit.genel_durum == "KESINTI_RISKI"
+
+
+@pytest.mark.parametrize("teslim", [CUMA, CUMARTESI, PAZAR, PAZARTESI, SALI, CARSAMBA])
+def test_recete_hafta_sonu_atlanir_teslim_uygun(motor, teslim):
     assert _recete(motor, CUMA, teslim)[0].durum == "UYGUN"
 
 
-def test_recete_gunu_sayilmaz_pazartesi_receteyi_cuma_biter(motor):
-    assert _recete(motor, PAZARTESI, SONRAKI_CUMA)[0].durum == "UYGUN"
-    assert _recete(motor, PAZARTESI, SONRAKI_PAZARTESI)[0].durum == "KESINTI_RISKI"
+def test_pazartesi_recete_son_gun_persembe(motor):
+    # B: Pzt, Sal, Çar, Per -> Perşembe. (Eskiden "ikisi" ile Cuma teslimi UYARI'ydı.)
+    sonuc, _ = _recete(motor, PAZARTESI, PERSEMBE)
+    assert sonuc.durum == "UYGUN"
+    assert f"son geçerli teslim günü 2026-11-12 (Perşembe) {B_YONTEMI}" in sonuc.mesaj
+    assert _recete(motor, PAZARTESI, SONRAKI_CUMA)[0].durum == "KESINTI_RISKI"
+
+
+def test_ikisi_modu_pazartesi_recete(ikisi_motor):
+    # A: Sal..Cum -> Cuma; B: Pzt..Per -> Perşembe
+    assert _recete(ikisi_motor, PAZARTESI, PERSEMBE)[0].durum == "UYGUN"
+    assert _recete(ikisi_motor, PAZARTESI, SONRAKI_CUMA)[0].durum == "UYARI"
+    assert _recete(ikisi_motor, PAZARTESI, SONRAKI_PAZARTESI)[0].durum == "KESINTI_RISKI"
+
+
+@pytest.mark.parametrize("ayar, persembe, cuma", [
+    ("ertesi_gun", "UYGUN", "KESINTI_RISKI"),        # yalnız A: son gün Perşembe
+    ("ayni_gun_dahil", "KESINTI_RISKI", "KESINTI_RISKI"),  # yalnız B: son gün Çarşamba
+    ("ayni_gun", "KESINTI_RISKI", "KESINTI_RISKI"),  # eski ad, ayni_gun_dahil ile aynı
+    ("ikisi", "UYARI", "KESINTI_RISKI"),
+])
+def test_tek_yontem_secilirse_yalnizca_o(sahte_csv, tmp_path, ayar, persembe, cuma):
+    m = SutKuralMotoru(sahte_csv, _kural_dosyasi(tmp_path, gun_sayimi_baslangici=ayar))
+    assert _recete(m, CUMA, PERSEMBE)[0].durum == persembe
+    assert _recete(m, CUMA, SONRAKI_CUMA)[0].durum == cuma
+    if ayar != "ikisi":
+        assert "yöntem:" in _recete(m, CUMA, CUMA)[0].mesaj
+
+
+def test_sayim_ayari_yoksa_varsayilan_ikisi(sahte_csv, tmp_path):
+    veri = json.loads(GERCEK_KURAL_YOLU.read_text(encoding="utf-8"))
+    del veri["gun_sayimi_baslangici"]
+    yol = tmp_path / "kurallar.json"
+    yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+    m = SutKuralMotoru(sahte_csv, yol, tatil_yolu=GERCEK_KURAL_YOLU.parent / "resmi_tatiller.json")
+    assert _recete(m, CUMA, PERSEMBE)[0].durum == "UYARI"
 
 
 def test_tarih_hatasi_teslim_receteden_once(motor):
@@ -103,43 +174,209 @@ def test_recete_tarihleri_yoksa_uyari(motor, recete, teslim):
     assert yanit.genel_durum == "UYARI"
 
 
-def test_tatil_listesi_bosken_not(motor):
-    assert motor.tatiller == frozenset()
-    sonuc, _ = _recete(motor, CUMA, PERSEMBE)
-    assert "resmi tatil listesi tanımlı değil, yalnızca hafta sonu hariç tutuldu" in sonuc.mesaj.lower()
+# ------------------------------------------------------------ Resmi tatiller
+def test_gercek_tatil_dosyasi_yeni_bicim(motor):
+    # 2027 eklendi: 2026 için 14 tam + 3 yarım, 2027 için 13 tam + 3 yarım gün
+    assert motor.tatil_yillari == frozenset({2026, 2027})
+    assert len([t for t in motor.tatiller if t.year == 2026]) == 14
+    assert len([t for t in motor.tatiller if t.year == 2027]) == 13
+    assert len(motor.yarim_gunler) == 6
+    assert date(2026, 10, 29) in motor.tatiller and date(2026, 10, 28) in motor.yarim_gunler
+    # Kaynak notu yıla göre: mesajda yalnız sayım aralığındaki yılın notu görünür
+    sonuc, _ = _recete(motor, CUMA, CUMA)
+    assert "Tatil listesi kaynağı (2026): doğrulanmadı; Resmi Gazete ilanıyla karşılaştırılacak." in sonuc.mesaj
+    assert "(2027)" not in sonuc.mesaj
 
 
-def test_tatil_gunu_atlanir(sahte_csv, tmp_path):
+def test_2027_mayis_19_listede_bir_kez(motor):
+    # Kurban Bayramı 4. günü ve Gençlik Bayramı aynı gün: dosyada tek giriş
+    ham = json.loads((GERCEK_KURAL_YOLU.parent / "resmi_tatiller.json").read_text(encoding="utf-8"))
+    assert ham["tam_gun"].count("2027-05-19") == 1
+    assert date(2027, 5, 19) in motor.tatiller
+
+
+def test_2026_girisleri_degismedi(motor):
+    beklenen_tam = {date(2026, 1, 1), date(2026, 3, 20), date(2026, 3, 21), date(2026, 3, 22),
+                    date(2026, 4, 23), date(2026, 5, 1), date(2026, 5, 19), date(2026, 5, 27),
+                    date(2026, 5, 28), date(2026, 5, 29), date(2026, 5, 30), date(2026, 7, 15),
+                    date(2026, 8, 30), date(2026, 10, 29)}
+    assert {t for t in motor.tatiller if t.year == 2026} == beklenen_tam
+    assert {t for t in motor.yarim_gunler if t.year == 2026} == {
+        date(2026, 3, 19), date(2026, 5, 26), date(2026, 10, 28)}
+
+
+def test_yil_gecisi_28_aralik_2026(motor):
+    # Pazartesi reçetesi, B: 28, 29, 30, 31 Ara -> 2026-12-31. Sayım 2026 içinde kalır,
+    # bu yüzden mesajda yalnız 2026 kaynağı var. (Eskiden "ikisi" ile 1-4 Ocak teslimi UYARI'ydı.)
+    recete = date(2026, 12, 28)
+    sonuc, _ = _recete(motor, recete, recete)
+    assert sonuc.durum == "UYGUN"
+    assert f"son geçerli teslim günü 2026-12-31 (Perşembe) {B_YONTEMI}" in sonuc.mesaj
+    assert "Tatil listesi kaynağı (2026)" in sonuc.mesaj and "(2027)" not in sonuc.mesaj
+    assert _recete(motor, recete, date(2026, 12, 31))[0].durum == "UYGUN"
+    assert _recete(motor, recete, date(2027, 1, 1))[0].durum == "KESINTI_RISKI"
+    assert _recete(motor, recete, date(2027, 1, 4))[0].durum == "KESINTI_RISKI"
+
+
+def test_ikisi_modu_yil_gecisi_28_aralik_2026(ikisi_motor):
+    # A: 29, 30, 31 Ara, (1 Oca tatil), 4 Oca -> 2027-01-04;  B: 2026-12-31
+    recete = date(2026, 12, 28)
+    sonuc, _ = _recete(ikisi_motor, recete, recete)
+    assert sonuc.durum == "UYGUN"
+    assert "A (reçete günü sayılmadan): 2027-01-04 (Pazartesi)" in sonuc.mesaj
+    assert "B (reçete günü dahil): 2026-12-31 (Perşembe)" in sonuc.mesaj
+    assert "Tatil listesi kaynağı (2026)" in sonuc.mesaj and "Tatil listesi kaynağı (2027)" in sonuc.mesaj
+    assert _recete(ikisi_motor, recete, date(2027, 1, 1))[0].durum == "UYARI"    # A içinde, B geçmiş
+    assert _recete(ikisi_motor, recete, date(2027, 1, 4))[0].durum == "UYARI"
+    assert _recete(ikisi_motor, recete, date(2027, 1, 5))[0].durum == "KESINTI_RISKI"
+
+
+@pytest.mark.parametrize("recete", [date(2026, 12, 29), date(2026, 12, 31), date(2027, 1, 5), date(2027, 6, 1)])
+def test_2027_artik_uyari_vermez(motor, recete):
+    sonuc, _ = _recete(motor, recete, recete)
+    assert sonuc.durum == "UYGUN"
+    assert "tanımlı değil" not in sonuc.mesaj
+
+
+def test_ramazan_2027_arife_is_gunu(motor):
+    # Reçete 5 Mart 2027 Cuma. 8 Mart arife (iş günü), 9-11 Mart bayram.
+    # B: 5, 8, 12, 15 -> 15 Mart Pazartesi. (Eskiden "ikisi": A = 16 Mart da yazılıyordu.)
+    recete = date(2027, 3, 5)
+    sonuc, _ = _recete(motor, recete, recete)
+    assert f"son geçerli teslim günü 2027-03-15 (Pazartesi) {B_YONTEMI}" in sonuc.mesaj
+    assert "Yarım gün (arife) 2027-03-08 iş günü sayıldı (doğrulanacak)" in sonuc.mesaj
+    assert "Tatil listesi kaynağı (2027): Diyanet dini günler takvimine" in sonuc.mesaj
+    assert _recete(motor, recete, date(2027, 3, 15))[0].durum == "UYGUN"
+    assert _recete(motor, recete, date(2027, 3, 16))[0].durum == "KESINTI_RISKI"
+
+
+def test_ramazan_2027_arife_sayilmazsa_atlanir(sahte_csv, tmp_path):
+    m = SutKuralMotoru(sahte_csv, _kural_dosyasi(tmp_path, yarim_gun_is_gunu_sayilir=False))
+    sonuc, _ = _recete(m, date(2027, 3, 5), date(2027, 3, 5))
+    # 8 Mart da tatil: B: 5, 12, 15, 16 -> 16 Mart
+    assert f"son geçerli teslim günü 2027-03-16 (Salı) {B_YONTEMI}" in sonuc.mesaj
+    assert "Yarım gün (arife) 2027-03-08 tatil sayıldı" in sonuc.mesaj
+
+
+def test_kurban_2027(motor):
+    # Reçete 14 Mayıs 2027 Cuma. 15 Cmt arife (hafta sonu), 16 Paz-19 Çar bayram (19 aynı
+    # zamanda Gençlik Bayramı). B: 14, 20, 21, 24 -> 24 Mayıs
+    recete = date(2027, 5, 14)
+    sonuc, _ = _recete(motor, recete, recete)
+    assert f"son geçerli teslim günü 2027-05-24 (Pazartesi) {B_YONTEMI}" in sonuc.mesaj
+    assert _recete(motor, recete, date(2027, 5, 24))[0].durum == "UYGUN"
+    assert _recete(motor, recete, date(2027, 5, 25))[0].durum == "KESINTI_RISKI"
+
+
+def test_hafta_sonuna_dusen_tatil_ve_arife_hata_vermez(sahte_csv, tmp_path, motor):
+    # Gerçek dosyada: 2027-05-15 arife Cumartesi, 2027-05-01 Cumartesi, 2027-05-16 Pazar
+    assert date(2027, 5, 15).weekday() == 5 and date(2027, 5, 15) in motor.yarim_gunler
+    assert date(2027, 5, 1).weekday() == 5 and date(2027, 5, 16).weekday() == 6
+    icerik = {"kapsanan_yillar": [2027], "tam_gun": ["2027-05-01", "2027-05-16"],
+              "yarim_gun": ["2027-05-15"]}
+    m = SutKuralMotoru(sahte_csv, GERCEK_KURAL_YOLU, tatil_yolu=_tatil_dosyasi(tmp_path, icerik))
+    # Hafta sonu tatilleri iş günü hesabını değiştirmez: 30 Nisan Cuma -> B: 30, 3, 4, 5 Mayıs
+    sonuc, _ = _recete(m, date(2027, 4, 30), date(2027, 4, 30))
+    assert f"son geçerli teslim günü 2027-05-05 (Çarşamba) {B_YONTEMI}" in sonuc.mesaj
+
+
+# 28 Aralık 2027 artık listede değil: B ile 28-31 Aralık içinde biter, 2028'e taşmaz
+# (eskiden "ikisi" modunda A yöntemi 3 Ocak 2028'e taşıyordu). Yerine 29 Aralık kullanıldı.
+@pytest.mark.parametrize("recete", [date(2027, 12, 29), date(2027, 12, 31), date(2028, 1, 3)])
+def test_2028e_tasan_recete_uyari(motor, recete):
+    # tahlil_tarihi reçeteyle aynı gün: varsayılan 2026-09-15 tahlili 2027 sonunda süresi
+    # dolduğu için genel sonucu KESINTI_RISKI yapardı.
+    sonuc, yanit = _recete(motor, recete, recete, tahlil_tarihi=recete)
+    assert sonuc.durum == "UYARI"
+    assert "Tatil listesi bu yıl için tanımlı değil (2028)" in sonuc.mesaj
+    assert yanit.genel_durum == "UYARI"
+
+
+def test_tek_metin_kaynak_notu_eski_bicim(sahte_csv, tmp_path):
+    icerik = {"kapsanan_yillar": [2026], "tam_gun": [], "kaynak": "elle girildi"}
+    m = SutKuralMotoru(sahte_csv, GERCEK_KURAL_YOLU, tatil_yolu=_tatil_dosyasi(tmp_path, icerik))
+    assert "Tatil listesi: elle girildi." in _recete(m, CUMA, CUMA)[0].mesaj
+
+
+def test_ramazan_bayrami_atlanir_arife_is_gunu(motor):
+    # Reçete 18 Mart Çarşamba. 19 Mart arife (yarım gün) iş günü sayılır; 20-22 Mart bayram.
+    # B: 18, 19, 23, 24 -> 24 Mart Salı. (Eskiden "ikisi": 25 Mart teslimi UYARI'ydı.)
+    recete = date(2026, 3, 18)
+    sonuc, _ = _recete(motor, recete, recete)
+    assert f"son geçerli teslim günü 2026-03-24 (Salı) {B_YONTEMI}" in sonuc.mesaj
+    assert "Yarım gün (arife) 2026-03-19 iş günü sayıldı (doğrulanacak)" in sonuc.mesaj
+    assert _recete(motor, recete, date(2026, 3, 24))[0].durum == "UYGUN"
+    assert _recete(motor, recete, date(2026, 3, 25))[0].durum == "KESINTI_RISKI"
+
+
+def test_ikisi_modu_bayramlar_iki_yontemde_atlanir(ikisi_motor):
+    # Ramazan 2026: A 25 Mart, B 24 Mart; Kurban 2026: A 3 Haziran, B 2 Haziran
+    sonuc, _ = _recete(ikisi_motor, date(2026, 3, 18), date(2026, 3, 18))
+    assert "A (reçete günü sayılmadan): 2026-03-25 (Çarşamba)" in sonuc.mesaj
+    assert "B (reçete günü dahil): 2026-03-24 (Salı)" in sonuc.mesaj
+    assert _recete(ikisi_motor, date(2026, 3, 18), date(2026, 3, 25))[0].durum == "UYARI"
+    sonuc, _ = _recete(ikisi_motor, date(2026, 5, 25), date(2026, 5, 25))
+    assert "2026-06-03 (Çarşamba)" in sonuc.mesaj and "2026-06-02 (Salı)" in sonuc.mesaj
+
+
+def test_kurban_bayrami_atlanir(motor):
+    # Reçete 25 Mayıs Pazartesi; 26 arife, 27-30 bayram, 31 Pazar. B: 25, 26, 1, 2 -> 2 Haziran
+    sonuc, _ = _recete(motor, date(2026, 5, 25), date(2026, 5, 25))
+    assert f"son geçerli teslim günü 2026-06-02 (Salı) {B_YONTEMI}" in sonuc.mesaj
+
+
+def test_yarim_gun_is_gunu_sayilmazsa_tatil(sahte_csv, tmp_path):
+    m = SutKuralMotoru(sahte_csv, _kural_dosyasi(tmp_path, yarim_gun_is_gunu_sayilir=False))
+    sonuc, _ = _recete(m, date(2026, 3, 18), date(2026, 3, 18))
+    # 19 Mart da tatil: B: 18, 23, 24, 25 -> 25 Mart
+    assert f"son geçerli teslim günü 2026-03-25 (Çarşamba) {B_YONTEMI}" in sonuc.mesaj
+    assert "Yarım gün (arife) 2026-03-19 tatil sayıldı" in sonuc.mesaj
+
+
+def test_kapsanan_yil_icinde_kalan_aralik_recete_uyari_vermez(motor):
+    # 22 Aralık 2027 Çarşamba: A ve B 2027 içinde biter (Eskiden 2026-12-22 ile 2027
+    # kapsanmazken sınanıyordu; 2027 eklendiği için sınır bir yıl ileri alındı.)
+    assert _recete(motor, date(2027, 12, 22), date(2027, 12, 22))[0].durum == "UYGUN"
+
+
+def test_eski_duz_liste_bicimi_okunur(sahte_csv, tmp_path):
     m = SutKuralMotoru(sahte_csv, GERCEK_KURAL_YOLU, tatil_yolu=_tatil_dosyasi(tmp_path, ["2026-11-10"]))
-    uygun, _ = _recete(m, CUMA, SONRAKI_CUMA)          # Salı tatil: son gün Cuma'ya kayar
-    assert uygun.durum == "UYGUN"
-    assert "son geçerli teslim günü 2026-11-13 (Cuma)" in uygun.mesaj
-    assert "tatil listesi tanımlı değil" not in uygun.mesaj
-    assert _recete(m, CUMA, SONRAKI_PAZARTESI)[0].durum == "KESINTI_RISKI"
+    assert m.tatiller == frozenset({SALI}) and m.tatil_yillari == frozenset({2026})
+    # Salı tatil: B = Cuma 6, Pzt 9, Çar 11, Per 12 -> Perşembe (tatil olmasa Çarşamba olurdu)
+    sonuc = _recete(m, CUMA, PERSEMBE)[0]
+    assert sonuc.durum == "UYGUN" and f"2026-11-12 (Perşembe) {B_YONTEMI}" in sonuc.mesaj
+    assert _recete(m, CUMA, SONRAKI_CUMA)[0].durum == "KESINTI_RISKI"
 
 
-def test_tatil_dosyasi_yoksa_bos(sahte_csv, tmp_path):
-    m = SutKuralMotoru(sahte_csv, GERCEK_KURAL_YOLU, tatil_yolu=tmp_path / "yok.json")
-    assert m.tatiller == frozenset()
+@pytest.mark.parametrize("icerik", [[], None])
+def test_bos_eski_liste_ya_da_dosya_yoksa_hicbir_yil_kapsanmaz(sahte_csv, tmp_path, icerik):
+    yol = _tatil_dosyasi(tmp_path, icerik) if icerik is not None else tmp_path / "yok.json"
+    m = SutKuralMotoru(sahte_csv, GERCEK_KURAL_YOLU, tatil_yolu=yol)
+    assert m.tatiller == frozenset() and m.tatil_yillari == frozenset()
+    sonuc = _recete(m, CUMA, CUMA)[0]
+    assert sonuc.durum == "UYARI" and "Tatil listesi bu yıl için tanımlı değil (2026)" in sonuc.mesaj
 
 
-@pytest.mark.parametrize("icerik", [{"tatiller": []}, ["29-10-2026"]])
+@pytest.mark.parametrize("icerik", [
+    {"tatiller": []}, ["29-10-2026"], "2026-10-29", {"tam_gun": []},
+    {"kapsanan_yillar": []}, {"kapsanan_yillar": ["2026"]}, {"kapsanan_yillar": [True]},
+    {"kapsanan_yillar": [2026], "tam_gun": "2026-01-01"},
+    {"kapsanan_yillar": [2026], "tam_gun": ["2027-01-01"]},
+    {"kapsanan_yillar": [2026], "tam_gun": ["2026-01-01"], "yarim_gun": ["2026-01-01"]},
+    {"kapsanan_yillar": [2026], "yarim_gun": ["2026-02-30"]},
+    {"kapsanan_yillar": [2026], "kaynak": ["liste"]},
+    {"kapsanan_yillar": [2026], "kaynak": {"2026": 5}},
+])
 def test_tatil_dosyasi_bozuksa_hata(sahte_csv, tmp_path, icerik):
     with pytest.raises(ValueError):
         SutKuralMotoru(sahte_csv, GERCEK_KURAL_YOLU, tatil_yolu=_tatil_dosyasi(tmp_path, icerik))
-
-
-def test_ayni_gun_sayimi_parametresi(sahte_csv, tmp_path):
-    m = SutKuralMotoru(sahte_csv, _kural_dosyasi(tmp_path, gun_sayimi_baslangici="ayni_gun"))
-    sonuc, _ = _recete(m, PAZARTESI, PERSEMBE)
-    assert sonuc.durum == "UYGUN" and "reçete gününden başlar" in sonuc.mesaj
-    assert _recete(m, PAZARTESI, SONRAKI_CUMA)[0].durum == "KESINTI_RISKI"
 
 
 @pytest.mark.parametrize("degisiklik", [
     {"recete_gecerlilik_is_gunu": 0}, {"recete_gecerlilik_is_gunu": "4"},
     {"recete_gecerlilik_is_gunu": True}, {"recete_gecerlilik_is_gunu": None},
     {"gun_sayimi_baslangici": "bilinmiyor"},
+    {"yarim_gun_is_gunu_sayilir": None}, {"yarim_gun_is_gunu_sayilir": "evet"},
 ])
 def test_recete_kurali_tanimsizsa_uyari(sahte_csv, tmp_path, degisiklik):
     m = SutKuralMotoru(sahte_csv, _kural_dosyasi(tmp_path, **degisiklik))
@@ -363,7 +600,8 @@ def test_statin_ldl_gecerlilik_kurali_yok(motor):
 # ------------------------------------------------------ Uçtan uca senaryo
 def test_tum_yeni_alanlarla_uygun_statin(motor):
     yanit = motor.analiz_et(statin_girdi(
-        recete_tarihi=CUMA, teslim_tarihi=PERSEMBE, doz_semasi="1*20 mg", gunluk_doz=None,
+        # Teslim Çarşamba: iki sayım yöntemine göre de süre içinde (Perşembe artık UYARI olurdu)
+        recete_tarihi=CUMA, teslim_tarihi=CARSAMBA, doz_semasi="1*20 mg", gunluk_doz=None,
         rapor_baslangic_tarihi=date(2026, 6, 1), rapor_bitis_tarihi=date(2027, 5, 31),
         rapor_gunluk_doz=1,
     ))

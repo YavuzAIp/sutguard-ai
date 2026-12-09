@@ -82,6 +82,7 @@ def test_gunluk_doz_sifir_veya_negatif(client, doz):
     ("doz_semasi", "1*1" + " " * 60),
     ("rapor_var", "belki"), ("recete_tarihi", "06-11-2026"), ("teslim_tarihi", "yarın"),
     ("rapor_baslangic_tarihi", "2026-13-01"), ("rapor_bitis_tarihi", 5.5),
+    ("kutu_adedi", 0), ("kutu_adedi", -14), ("kutu_adedi", 14.5), ("kutu_adedi", "yirmi sekiz"),
 ])
 def test_yeni_alanlar_gecersizse_422(client, alan, deger):
     yanit = client.post(URL, json={**GECERLI_ISTEK, alan: deger})
@@ -128,7 +129,8 @@ def test_arayuz_yildiz_notu_yok(sayfa):
 def test_arayuz_rapor_dozu_metin_girisi(sayfa):
     assert 'id="rapor_gunluk_doz" name="rapor_gunluk_doz" placeholder="örn. 2, 3*1 veya 2*1000 mg"' in sayfa.text
     assert 'id="ipucu-rapor-doz"' in sayfa.text
-    assert 'var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi"];' in sayfa.text
+    # rapor_gunluk_doz sayı alanı değil (metin gider). kutu_adedi sonradan sayı alanı olarak eklendi.
+    assert 'var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi"];' in sayfa.text
 
 
 def test_arayuz_rapor_var_uc_secenekli(sayfa):
