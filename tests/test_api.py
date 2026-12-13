@@ -88,6 +88,9 @@ def test_gunluk_doz_sifir_veya_negatif(client, doz):
     ("risk_faktoru_sayisi", "iki"), ("yuksek_risk_durumu", "belki"),
     ("ldl_olcum_tarihleri", ["2026-10-01", "2026-10-04", "2026-10-08"]),
     ("ldl_olcum_tarihleri", "2026-10-01"),
+    ("hasta_yasi", -1), ("hasta_yasi", 131), ("hasta_yasi", "yetmiş"), ("hasta_yasi", 70.5),
+    ("patolojik_kirik", "belki"), ("patolojik_kalca_kirigi_raporda", 2), ("sekonder_osteoporoz", "evet mi"),
+    ("t_skoru", -11), ("t_skoru", "düşük"), ("kmy_tarihi", "2026-13-01"),
 ])
 def test_yeni_alanlar_gecersizse_422(client, alan, deger):
     yanit = client.post(URL, json={**GECERLI_ISTEK, alan: deger})
@@ -136,8 +139,9 @@ def test_arayuz_rapor_dozu_metin_girisi(sayfa):
     assert 'id="ipucu-rapor-doz"' in sayfa.text
     # rapor_gunluk_doz sayı alanı değil (metin gider). kutu_adedi ve risk_faktoru_sayisi
     # sonradan sayı alanı olarak eklendi (beklenen liste bu yüzden değişti).
-    assert ('var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi", "risk_faktoru_sayisi"];'
-            in sayfa.text)
+    # hasta_yasi ve t_skoru da (osteoporoz bölümü) sonradan eklendi.
+    assert ('var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi", "risk_faktoru_sayisi", '
+            '"hasta_yasi", "t_skoru"];' in sayfa.text)
 
 
 @pytest.mark.parametrize("deger", [True, False, None])
@@ -153,8 +157,9 @@ def test_arayuz_recete_adet_uc_secenekli(sayfa):
                     '<option value="false">Belirtilmedi</option>'):
         assert secenek in sayfa.text
     # "Bilinmiyor" ("") gönderilmez; diğerleri bool'a çevrilir (rapor_var ile aynı yol)
-    # Beklenen liste değişti: yuksek_risk_durumu da aynı üç seçenekli yoldan gider
-    assert 'var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi", "yuksek_risk_durumu"];' in sayfa.text
+    # Beklenen liste değişti: yuksek_risk_durumu ve osteoporoz listeleri de aynı üç seçenekli yoldan gider
+    assert ('var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi", "yuksek_risk_durumu",\n'
+            '    "patolojik_kirik", "patolojik_kalca_kirigi_raporda", "sekonder_osteoporoz"];') in sayfa.text
     assert "EVET_HAYIR_ALANLARI.indexOf(ad) !== -1" in sayfa.text
 
 
@@ -186,6 +191,24 @@ def test_arayuz_statin_alanlari(sayfa):
     # İki tarih kutusu tek listeye gider, boşlar atlanır; liste boşsa alan hiç gönderilmez
     assert 'var LDL_TARIH_KUTULARI = ["ldl_olcum_tarihi_1", "ldl_olcum_tarihi_2"];' in t
     assert "if (ldlTarihleri.length) yuk.ldl_olcum_tarihleri = ldlTarihleri;" in t
+
+
+@pytest.mark.parametrize("ek", [
+    {"hasta_yasi": 70}, {"patolojik_kirik": True}, {"patolojik_kalca_kirigi_raporda": False},
+    {"sekonder_osteoporoz": None}, {"t_skoru": -2.5}, {"t_skoru": "-2.5"}, {"kmy_tarihi": "2025-01-01"},
+])
+def test_osteoporoz_alanlari_kabul_edilir(client, ek):
+    assert client.post(URL, json={**GECERLI_ISTEK, **ek}).status_code == 200
+
+
+def test_arayuz_osteoporoz_bolumu(sayfa):
+    t = sayfa.text
+    assert "<legend>Osteoporoz bilgileri</legend>" in t
+    for alan in ("patolojik_kirik", "patolojik_kalca_kirigi_raporda", "sekonder_osteoporoz"):
+        assert f'<select id="{alan}"' in t
+    assert '<input type="text" id="hasta_yasi"' in t
+    assert '<input type="text" id="t_skoru"' in t
+    assert '<input type="date" id="kmy_tarihi"' in t
 
 
 def test_arayuz_uygun_ornek_tek_uyari_notu(sayfa):

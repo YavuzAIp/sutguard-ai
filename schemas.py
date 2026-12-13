@@ -106,6 +106,22 @@ class ReceteGirdi(BaseModel):
         default=None, max_length=2,
         description="LDL ölçüm tarihleri (en fazla 2, YYYY-MM-DD).",
     )
+    # --- Osteoporoz / KMY (eczacı beyanı + SUT 4.2.17 metni, resmi sürümle doğrulanacak) ---
+    hasta_yasi: Optional[int] = Field(default=None, ge=0, le=130, description="Hastanın yaşı (yıl)")
+    patolojik_kirik: Optional[bool] = Field(
+        default=None, description="Patolojik (osteoporotik) kırık var mı: true/false, boş = bilinmiyor"
+    )
+    patolojik_kalca_kirigi_raporda: Optional[bool] = Field(
+        default=None, description="Raporda patolojik kalça kırığı belirtilmiş mi: true/false, boş = bilinmiyor"
+    )
+    sekonder_osteoporoz: Optional[bool] = Field(
+        default=None, description="Sekonder osteoporoz var mı: true/false, boş = bilinmiyor"
+    )
+    t_skoru: Optional[float] = Field(
+        default=None, ge=-10, le=10,
+        description="KMY T skoru (örn. -2.5). Boşsa rapor metninden okunmaya çalışılır.",
+    )
+    kmy_tarihi: Optional[date] = Field(default=None, description="Kemik mineral yoğunluğu ölçüm tarihi")
 
     @field_validator("rapor_gunluk_doz", mode="before")
     @classmethod

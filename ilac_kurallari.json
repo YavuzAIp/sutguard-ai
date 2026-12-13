@@ -37,6 +37,36 @@
       "izinli_branslar": null,
       "rapor_gerekli": null,
       "not": "eczacı beyanı, SUT ile doğrulanmadı"
+    },
+    {
+      "ilac_kodu": "ZODINASIL",
+      "aciklama": "zoledronik asit 5 mg/100 ml (SUT 4.2.17)",
+      "anahtar_kelimeler": ["zodinasil"],
+      "guc_mg": null,
+      "guc_not": "Tek form (5 mg/100 ml); ilaç adında güç yazılmasa da eşleşir.",
+      "max_gunluk_tablet": null,
+      "kutu_secenekleri": null,
+      "izinli_icd_onekleri": null,
+      "izinli_branslar": [
+        "İç Hastalıkları", "Fiziksel Tıp ve Rehabilitasyon", "Ortopedi ve Travmatoloji",
+        "Romatoloji", "Tıbbi Ekoloji ve Hidroklimatoloji", "Kadın Hastalıkları ve Doğum",
+        "Endokrinoloji"
+      ],
+      "izinli_branslar_kimin": "rapor_duzenleyen",
+      "izinli_branslar_not": "Raporu düzenleyen uzman hekimin branşı; reçeteyi yazan hekim değil.",
+      "rapor_gerekli": true,
+      "rapor_suresi_not": "Rapor süresi 2 yıl: mevcut RAPOR_SURESI kuralı kullanılır, ek kontrol yok.",
+      "kmy_sarti": {
+        "kmy_aranmayan_yas": 75,
+        "yas_esigi": 65,
+        "t_esik_patolojik_kirik": -1.0,
+        "t_esik_kiriksiz_yas_esigi_ve_uzeri": -2.5,
+        "t_esik_kiriksiz_yas_esigi_alti": -3.0,
+        "t_esik_kiriksiz_yas_esigi_alti_not": "-3 değeri doğrulanacak",
+        "t_esik_sekonder_osteoporoz": -1.0,
+        "kmy_gecerlilik_yil": 2
+      },
+      "not": "eczacı beyanı + SUT 4.2.17 metni, resmi sürümle doğrulanacak"
     }
   ]
 }

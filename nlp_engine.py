@@ -26,13 +26,19 @@ _DESENLER: Dict[str, re.Pattern] = {
     "LDL": re.compile(
         r"\bldl(?:\s*-?\s*(?:kolesterol\w*|[kc]\b))?" + _ARA + _SAYI, re.IGNORECASE
     ),
+    # KMY T skoru, işaretli: "T skoru -2,5", "T-skoru: -3,1", "T değeri -2", "T score −2.7"
+    # ("AST değeri" eşleşmez: T kelime başında olmalı)
+    "T skoru": re.compile(
+        r"\bt\s*-?\s*(?:skoru|skor|score|değeri|degeri)\s*[:=]?\s*([-−–]?\s*\d{1,2}(?:[.,]\d{1,2})?)",
+        re.IGNORECASE,
+    ),
 }
 
 
 def _sayiya_cevir(ham: str) -> Optional[float]:
-    """'8,2' -> 8.2 (Türkçe ondalık virgülünü destekler)."""
+    """'8,2' -> 8.2 (Türkçe ondalık virgülünü destekler); '- 2,5' / '−2,5' -> -2.5."""
     try:
-        return float(ham.replace(",", "."))
+        return float(ham.replace(" ", "").replace("−", "-").replace("–", "-").replace(",", "."))
     except ValueError:
         return None
 

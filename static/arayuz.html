@@ -433,6 +433,59 @@
         </div>
 
         <div class="alan tam">
+          <fieldset>
+            <legend>Osteoporoz bilgileri</legend>
+            <p class="ipucu" id="ipucu-osteoporoz">Zoledronik asit (Zodinasil) KMY şartı için; eczacı beyanı + SUT 4.2.17, doğrulanacak.
+              Belirtilmedi = bilgi yok, kontrol tamamlanamayabilir.</p>
+            <div class="izgara">
+              <div class="alan">
+                <label for="hasta_yasi">Hasta yaşı</label>
+                <input type="text" id="hasta_yasi" name="hasta_yasi" inputmode="numeric" placeholder="örn. 70" aria-describedby="hata-hasta_yasi">
+                <p class="hata" id="hata-hasta_yasi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="patolojik_kirik">Patolojik kırık</label>
+                <select id="patolojik_kirik" name="patolojik_kirik" aria-describedby="hata-patolojik_kirik">
+                  <option value="" selected>Belirtilmedi</option>
+                  <option value="true">Var</option>
+                  <option value="false">Yok</option>
+                </select>
+                <p class="hata" id="hata-patolojik_kirik" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="patolojik_kalca_kirigi_raporda">Raporda patolojik kalça kırığı</label>
+                <select id="patolojik_kalca_kirigi_raporda" name="patolojik_kalca_kirigi_raporda" aria-describedby="hata-patolojik_kalca_kirigi_raporda">
+                  <option value="" selected>Belirtilmedi</option>
+                  <option value="true">Var</option>
+                  <option value="false">Yok</option>
+                </select>
+                <p class="hata" id="hata-patolojik_kalca_kirigi_raporda" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="sekonder_osteoporoz">Sekonder osteoporoz</label>
+                <select id="sekonder_osteoporoz" name="sekonder_osteoporoz" aria-describedby="hata-sekonder_osteoporoz">
+                  <option value="" selected>Belirtilmedi</option>
+                  <option value="true">Var</option>
+                  <option value="false">Yok</option>
+                </select>
+                <p class="hata" id="hata-sekonder_osteoporoz" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="t_skoru">T skoru</label>
+                <input type="text" id="t_skoru" name="t_skoru" inputmode="decimal" placeholder="örn. -2,5" aria-describedby="ipucu-t-skoru hata-t_skoru">
+                <p class="ipucu" id="ipucu-t-skoru">Boş bırakılırsa rapor metninden okunmaya çalışılır.</p>
+                <p class="hata" id="hata-t_skoru" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="kmy_tarihi">KMY tarihi</label>
+                <input type="date" id="kmy_tarihi" name="kmy_tarihi" aria-describedby="hata-kmy_tarihi">
+                <p class="hata" id="hata-kmy_tarihi" aria-live="polite"></p>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="alan tam">
           <label for="hasta_kodu">Hasta kodu (isteğe bağlı, sentetik)</label>
           <input type="text" id="hasta_kodu" name="hasta_kodu" placeholder="örn. HASTA-0001"
                  aria-describedby="ipucu-hasta hasta-bilgi hata-hasta_kodu" spellcheck="false" autocapitalize="characters">
@@ -581,15 +634,24 @@
     recete_adet_belirtildi: "Reçetede kutu adedi",
     risk_faktoru_sayisi: "Ek risk faktörü sayısı",
     yuksek_risk_durumu: "Yüksek riskli durum",
-    ldl_olcum_tarihleri: "LDL ölçüm tarihleri"
+    ldl_olcum_tarihleri: "LDL ölçüm tarihleri",
+    hasta_yasi: "Hasta yaşı",
+    patolojik_kirik: "Patolojik kırık",
+    patolojik_kalca_kirigi_raporda: "Raporda patolojik kalça kırığı",
+    sekonder_osteoporoz: "Sekonder osteoporoz",
+    t_skoru: "T skoru",
+    kmy_tarihi: "KMY tarihi"
   };
   var METIN_ALANLARI = ["ilac_adi", "icd_kodu", "hekim_brans", "rapor_metni", "tahlil_tarihi", "gunluk_doz", "recete_gun_sayisi",
     "recete_tarihi", "teslim_tarihi", "doz_semasi", "rapor_var", "rapor_baslangic_tarihi", "rapor_bitis_tarihi", "rapor_gunluk_doz",
-    "kutu_adedi", "recete_adet_belirtildi", "risk_faktoru_sayisi", "yuksek_risk_durumu", "hasta_kodu"];
+    "kutu_adedi", "recete_adet_belirtildi", "risk_faktoru_sayisi", "yuksek_risk_durumu",
+    "hasta_yasi", "patolojik_kirik", "patolojik_kalca_kirigi_raporda", "sekonder_osteoporoz", "t_skoru", "kmy_tarihi",
+    "hasta_kodu"];
   // Üç seçenekli listeler: "" (bilinmiyor/belirtilmedi) gönderilmez, "true"/"false" -> bool
-  var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi", "yuksek_risk_durumu"];
+  var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi", "yuksek_risk_durumu",
+    "patolojik_kirik", "patolojik_kalca_kirigi_raporda", "sekonder_osteoporoz"];
   // rapor_gunluk_doz metin olarak gider: "2", "3*1" ve "2*1000 mg" sunucuda çevrilir.
-  var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi", "risk_faktoru_sayisi"];
+  var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi", "risk_faktoru_sayisi", "hasta_yasi", "t_skoru"];
   // LDL ölçüm tarihleri: iki tarih kutusu tek liste alanına (ldl_olcum_tarihleri) gider; boşlar atlanır
   var LDL_TARIH_KUTULARI = ["ldl_olcum_tarihi_1", "ldl_olcum_tarihi_2"];
 

@@ -82,6 +82,13 @@ def _ay_ekle(tarih: date, ay: int) -> date:
 ECZACI_BEYANI = "eczacı beyanı, SUT ile doğrulanmadı"
 # Statin LDL eşiği ve ölçüm aralığı kurallarının kaynak notu
 SUT_4228_NOTU = "eczacı beyanı + SUT 4.2.28 metni, resmi sürümle doğrulanacak"
+# Zoledronik asit (ZODINASIL) KMY kurallarının kaynak notu
+SUT_4217_NOTU = "eczacı beyanı + SUT 4.2.17 metni, resmi sürümle doğrulanacak"
+# ilac_kurallari.json izinli_branslar_kimin: branş listesi kime uygulanır
+_BRANS_KIMIN = frozenset({"recete_yazan", "rapor_duzenleyen"})
+_KMY_SAYI_ALANLARI = ("t_esik_patolojik_kirik", "t_esik_kiriksiz_yas_esigi_ve_uzeri",
+                      "t_esik_kiriksiz_yas_esigi_alti", "t_esik_sekonder_osteoporoz")
+_KMY_TAMSAYI_ALANLARI = ("kmy_aranmayan_yas", "yas_esigi", "kmy_gecerlilik_yil")
 _GUN_ADLARI = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
 # Reçete geçerlilik sayım yöntemleri (eczacıyla doğrulanacak):
 #   A = reçete günü sayılmaz, ertesi günden N iş günü;  B = reçete günü dahil N iş günü.
@@ -126,6 +133,123 @@ def _ldl_olcum_araligi(girdi: ReceteGirdi, esikler: dict) -> List[SutKuralSonuc]
         )]
     return [_sonuc("LDL_OLCUM_ARALIGI", ad, "UYGUN",
                    f"İki LDL ölçümü arasında {gun} gün var (en az {en_az} gün) ({SUT_4228_NOTU}).")]
+
+
+def _kontrol_kmy(
+    girdi: ReceteGirdi, kmy: dict, kod: str, degerler: Dict[str, Optional[float]]
+) -> List[SutKuralSonuc]:
+    """
+    KMY_SARTI ve KMY_TARIHI (eczacı beyanı + SUT 4.2.17 metni, resmi sürümle doğrulanacak).
+    Eşikler ilac_kurallari.json kmy_sarti'nda.
+    Bilinmeyen (None) yaş, kırık, sekonder osteoporoz ve raporda kalça kırığı için olası değerler
+    denenir: hepsinde aynı sonuç çıkıyorsa o sonuç, ayrışıyorsa ya da T skoru gerekip yoksa UYARI.
+    Sekonder osteoporoz ve kalça kırığı "Belirtilmedi" ise "yok" değil bilinmiyor sayılır.
+    """
+    ad = "KMY Şartı"
+    yas, kirik = girdi.hasta_yasi, girdi.patolojik_kirik
+    sekonder, kalca = girdi.sekonder_osteoporoz, girdi.patolojik_kalca_kirigi_raporda
+    muaf_yas, yas_esigi = kmy["kmy_aranmayan_yas"], kmy["yas_esigi"]
+    if girdi.t_skoru is not None:
+        t, t_kaynak = girdi.t_skoru, "girilen"
+    else:
+        t, t_kaynak = degerler.get("T skoru"), "rapor metninden"
+
+    if kalca is True or (yas is not None and yas >= muaf_yas):
+        neden = ("raporda patolojik kalça kırığı var" if kalca is True
+                 else f"hasta {yas} yaşında ({muaf_yas} ve üzeri)")
+        return [_sonuc("KMY_SARTI", ad, "UYGUN",
+                       f"{kod}: KMY şartı aranmaz, {neden} ({SUT_4217_NOTU}).")]
+
+    def esik(y: int, k: bool, s: bool) -> Tuple[float, str]:
+        """Bu yaş/kırık/sekonder durumunda geçerli en gevşek T eşiği ve nedeni."""
+        adaylar = []
+        if k:
+            adaylar.append((kmy["t_esik_patolojik_kirik"], "patolojik kırık var"))
+        elif y >= yas_esigi:
+            adaylar.append((kmy["t_esik_kiriksiz_yas_esigi_ve_uzeri"], f"kırık yok, {yas_esigi} yaş ve üzeri"))
+        else:
+            adaylar.append((kmy["t_esik_kiriksiz_yas_esigi_alti"],
+                            f"kırık yok, {yas_esigi} yaş altı; {kmy['t_esik_kiriksiz_yas_esigi_alti']:g} "
+                            "değeri doğrulanacak"))
+        if s:
+            adaylar.append((kmy["t_esik_sekonder_osteoporoz"], "sekonder osteoporoz var"))
+        return max(adaylar, key=lambda a: a[0])
+
+    def secenekler(deger, bilinmiyorsa):
+        return [deger] if deger is not None else bilinmiyorsa
+
+    # (yaş, kırık, sekonder, kalça) olası her durumun sonucu
+    durumlar: Dict[Tuple, str] = {}
+    esikler = []
+    for y in secenekler(yas, [yas_esigi - 1, yas_esigi, muaf_yas]):
+        for k in secenekler(kirik, [True, False]):
+            for s in secenekler(sekonder, [True, False]):
+                for c in secenekler(kalca, [True, False]):
+                    if c or y >= muaf_yas:
+                        durumlar[(y, k, s, c)] = "UYGUN"  # KMY aranmaz
+                        continue
+                    e = esik(y, k, s)
+                    esikler.append(e)
+                    durumlar[(y, k, s, c)] = ("EKSIK" if t is None
+                                              else ("UYGUN" if t <= e[0] else "KESINTI_RISKI"))
+    sonuc_kumesi = set(durumlar.values())
+
+    def sonucu_degistirir(sira: int) -> bool:
+        """Bilinmeyen alanın değerine göre olası sonuçlar ayrışıyor mu?"""
+        gruplar: Dict[object, set] = {}
+        for anahtar, s in durumlar.items():
+            gruplar.setdefault(anahtar[sira], set()).add(s)
+        return len({frozenset(g) for g in gruplar.values()}) > 1
+
+    # Zorunlu bilgiler (yaş, kırık, T) eksikse her zaman; isteğe bağlı iki alan yalnızca
+    # sonucu değiştirebiliyorsa listelenir.
+    eksik = [a for a, d in (("yaş", yas), ("kırık durumu", kirik), ("T skoru", t)) if d is None]
+    eksik += [a for a, d, sira in (("sekonder osteoporoz", sekonder, 2),
+                                   ("raporda patolojik kalça kırığı", kalca, 3))
+              if d is None and sonucu_degistirir(sira)]
+    t_metni = f"T skoru {t:g} ({t_kaynak})" if t is not None else ""
+    if sonuc_kumesi == {"UYGUN"}:
+        # Bilinmeyen alanlar varken en sıkı eşik gösterilir (T onu da sağlıyor)
+        e = min(esikler, key=lambda a: a[0])
+        sart = (f"gereken ≤ {e[0]:g} ({e[1]})" if not eksik
+                else f"eksik bilgiye ({', '.join(eksik)}) rağmen olası her durumda sağlanıyor")
+        kmy_sonuc = _sonuc("KMY_SARTI", ad, "UYGUN", f"{kod}: {t_metni}; {sart} ({SUT_4217_NOTU}).")
+    elif sonuc_kumesi == {"KESINTI_RISKI"}:
+        e = max(esikler, key=lambda a: a[0])
+        kmy_sonuc = _sonuc("KMY_SARTI", ad, "KESINTI_RISKI",
+                           f"{kod}: {t_metni}; gereken ≤ {e[0]:g} ({e[1]}): KMY şartı sağlanmıyor "
+                           f"({SUT_4217_NOTU}).",
+                           "Rapordaki KMY sonucunu ve endikasyonu hekimle görüşün.")
+    else:
+        kmy_sonuc = _sonuc("KMY_SARTI", ad, "UYARI",
+                           f"{kod}: KMY şartı kontrol edilemedi: eksik bilgi ({', '.join(eksik)}) "
+                           f"({SUT_4217_NOTU}).",
+                           "Eksik bilgileri girin (yaş, patolojik kırık, T skoru, sekonder "
+                           "osteoporoz, raporda kalça kırığı).")
+
+    # KMY tarihi: rapor başlangıç tarihinden önceki son kmy_gecerlilik_yil yıl içinde
+    t_ad, yil = "KMY Tarihi", kmy["kmy_gecerlilik_yil"]
+    rapor, olcum = girdi.rapor_baslangic_tarihi, girdi.kmy_tarihi
+    if olcum is None or rapor is None:
+        eksik_tarih = [a for a, d in (("KMY tarihi", olcum), ("rapor başlangıç tarihi", rapor)) if d is None]
+        tarih_sonuc = _sonuc("KMY_TARIHI", t_ad, "UYARI",
+                             f"{kod}: KMY tarihi kontrol edilemedi: {', '.join(eksik_tarih)} girilmedi "
+                             f"({SUT_4217_NOTU}).",
+                             "KMY tarihini ve rapor başlangıç tarihini girin.")
+    else:
+        alt = _ay_ekle(rapor, -12 * yil)
+        if alt <= olcum <= rapor:
+            tarih_sonuc = _sonuc("KMY_TARIHI", t_ad, "UYGUN",
+                                 f"{kod}: KMY {olcum.isoformat()}, rapor başlangıcından ({rapor.isoformat()}) "
+                                 f"önceki son {yil} yıl içinde ({SUT_4217_NOTU}).")
+        else:
+            konum = "rapor başlangıç tarihinden sonra" if olcum > rapor else f"{yil} yıldan eski"
+            tarih_sonuc = _sonuc("KMY_TARIHI", t_ad, "KESINTI_RISKI",
+                                 f"{kod}: KMY {olcum.isoformat()}, {konum}; rapor başlangıcından "
+                                 f"({rapor.isoformat()}) önceki son {yil} yıl ({alt.isoformat()} – "
+                                 f"{rapor.isoformat()}) içinde olmalı ({SUT_4217_NOTU}).",
+                                 "Güncel KMY ölçümü isteyin.")
+    return [kmy_sonuc, tarih_sonuc]
 
 
 def _tarih_yaz(t: date) -> str:
@@ -446,6 +570,20 @@ class SutKuralMotoru:
                     raise ValueError(f"{yer}: \"{TUM_HEKIMLER}\" liste içinde değil, tek başına yazılmalı.")
             if t.get("rapor_gerekli") is not None and not isinstance(t.get("rapor_gerekli"), bool):
                 raise ValueError(f"{yer}: 'rapor_gerekli' true, false ya da null olmalı.")
+            if t.get("izinli_branslar_kimin", "recete_yazan") not in _BRANS_KIMIN:
+                raise ValueError(f"{yer}: 'izinli_branslar_kimin' {sorted(_BRANS_KIMIN)} değerlerinden biri olmalı.")
+            kmy = t.get("kmy_sarti")
+            if kmy is not None:
+                if not isinstance(kmy, dict):
+                    raise ValueError(f"{yer}: 'kmy_sarti' nesne ya da null olmalı.")
+                for alan in _KMY_SAYI_ALANLARI:
+                    d = kmy.get(alan)
+                    if isinstance(d, bool) or not isinstance(d, (int, float)):
+                        raise ValueError(f"{yer}: 'kmy_sarti.{alan}' sayı olmalı.")
+                for alan in _KMY_TAMSAYI_ALANLARI:
+                    d = kmy.get(alan)
+                    if isinstance(d, bool) or not isinstance(d, int) or d <= 0:
+                        raise ValueError(f"{yer}: 'kmy_sarti.{alan}' pozitif tam sayı olmalı.")
         return veri
 
     def ilac_tanimi_bul(self, ilac_adi: str) -> List[dict]:
@@ -542,17 +680,36 @@ class SutKuralMotoru:
         sonuclar.extend(self._kontrol_doz(girdi))
         # İlaç bazlı kurallar (ilac_kurallari.json): grup tanımı olsun olmasın uygulanır.
         sonuclar.extend(self._kontrol_yasakli_icd(girdi))
-        ilac_sonuclari, kapsam, eksik_kontrol = self._kontrol_ilac_bazli(girdi, icd_kaydi)
+        ilac_sonuclari, kapsam, eksik_kontrol = self._kontrol_ilac_bazli(girdi, icd_kaydi, degerler)
         sonuclar.extend(ilac_sonuclari)
+        # Tek bir ilaç bazlı tanımla eşleşti mi (ILAC_BAZLI_TANIM bilgi kartı yalnızca o zaman çıkar)
+        ilac_tanimli = any(s.kural_kodu == "ILAC_BAZLI_TANIM" for s in ilac_sonuclari)
+
+        if grup_kodu is None and ilac_tanimli:
+            # İlaç bazlı tanımı olan ilaçta ayrı ILAC_TANIMSIZ kartı yok: grup kurallarının
+            # tanımsızlığı tek kontrol kapsamı uyarısına eklenir.
+            kod = self.ilac_tanimi_bul(girdi.ilac_adi)[0]["ilac_kodu"]
+            grup_notu = (f"SUT grup kuralları (ilaç-tanı uyumu, laboratuvar, önceki ilaç) {kod} için "
+                         "tanımsız: ilaç, kural setindeki gruplardan hiçbiriyle eşleşmedi.")
+            aksiyon = "İlacın SUT ek listesindeki kurallarını manuel kontrol edin."
+            if kapsam is None:
+                kapsam = _sonuc("KONTROL_KAPSAMI", _KAPSAM_ADI, "UYARI",
+                                f"{kod}: ilaç bazlı kontroller tanımlı; {grup_notu}", aksiyon)
+            else:
+                kapsam = kapsam.model_copy(update={
+                    "mesaj": f"{kapsam.mesaj} Ayrıca {grup_notu}",
+                    "onerilen_aksiyon": f"{kapsam.onerilen_aksiyon} {aksiyon}",
+                })
         if kapsam is not None:  # reçete başına en fazla BİR kontrol kapsamı uyarısı
             sonuclar.append(kapsam)
 
         if grup_kodu is None:
-            sonuclar.append(_sonuc(
-                "ILAC_TANIMSIZ", "İlaç Grubu Tespiti", "UYARI",
-                "İlaç, SUT kural setindeki gruplardan hiçbiriyle eşleşmedi.",
-                "İlacın SUT ek listesindeki kurallarını manuel kontrol edin.",
-            ))
+            if not ilac_tanimli:  # ilaç bazlı tanımı olmayan ilaçta mevcut davranış
+                sonuclar.append(_sonuc(
+                    "ILAC_TANIMSIZ", "İlaç Grubu Tespiti", "UYARI",
+                    "İlaç, SUT kural setindeki gruplardan hiçbiriyle eşleşmedi.",
+                    "İlacın SUT ek listesindeki kurallarını manuel kontrol edin.",
+                ))
             return self._yanit_olustur(None, degerler, sonuclar, eksik_kontrol)
 
         grup = self.gruplar[grup_kodu]
@@ -780,7 +937,8 @@ class SutKuralMotoru:
                        f"{girdi.icd_kodu.strip().upper()} yasaklı tanı kodları listesinde değil.")]
 
     def _kontrol_ilac_bazli(
-        self, girdi: ReceteGirdi, icd_kaydi: Optional[Tuple[str, str]]
+        self, girdi: ReceteGirdi, icd_kaydi: Optional[Tuple[str, str]],
+        degerler: Optional[Dict[str, Optional[float]]] = None,
     ) -> Tuple[List[SutKuralSonuc], Optional[SutKuralSonuc], int]:
         """
         İlaç bazlı tanımdan ICD, branş, rapor, doz ve kutu kontrolleri.
@@ -894,6 +1052,20 @@ class SutKuralMotoru:
             sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
                                    f"{kod}: bu ilaç tüm hekimlerce reçete edilebilir "
                                    "(SUT 4.2.38, doğrulanacak)."))
+        elif t.get("izinli_branslar_kimin") == "rapor_duzenleyen":
+            # Liste raporu düzenleyen uzmana aittir; hekim_brans reçeteyi yazan hekimdir. Reçeteyi
+            # başka bir hekim yazabileceği için uyuşmazlık kesinti değil uyarıdır.
+            on_ek = (f"{kod}: raporu düzenleyen uzman şu branşlardan olmalı (reçeteyi yazan hekim "
+                     f"değil): {', '.join(izinli_brans)} ({t.get('not') or ECZACI_BEYANI})")
+            if self._brans_yetkili_mi(girdi.hekim_brans, izinli_brans):
+                sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
+                                       f"{on_ek}. Girilen branş '{girdi.hekim_brans}' listede."))
+            else:
+                sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYARI",
+                                       f"{on_ek}. Girilen branş '{girdi.hekim_brans}' listede değil; "
+                                       "bu reçeteyi yazan hekimin branşıysa raporu düzenleyen uzmanı "
+                                       "rapordan kontrol edin.",
+                                       "Raporu düzenleyen uzmanın branşını rapordan kontrol edin."))
         elif self._brans_yetkili_mi(girdi.hekim_brans, izinli_brans):
             sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
                                    f"'{girdi.hekim_brans}' branşı {kod} için yetkili."))
@@ -919,6 +1091,10 @@ class SutKuralMotoru:
             sonuclar.append(_sonuc("ILAC_RAPOR", k_ad, "KESINTI_RISKI",
                                    f"{kod} için rapor gerekli ({ECZACI_BEYANI}); reçetede rapor yok.",
                                    "Hekimden ilaç kullanım raporu isteyin."))
+
+        # KMY şartı ve KMY tarihi (yalnızca kmy_sarti tanımlı girişler, şu an ZODINASIL)
+        if t.get("kmy_sarti") is not None:
+            sonuclar.extend(_kontrol_kmy(girdi, t["kmy_sarti"], kod, degerler or {}))
 
         kapsam = None
         if eksik:

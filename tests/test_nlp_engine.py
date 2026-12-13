@@ -2,7 +2,8 @@ import pytest
 
 from nlp_engine import klinik_degerleri_cikar
 
-ANAHTARLAR = {"HbA1c", "GFR", "ALT", "AST", "CRP", "Kreatinin", "LDL"}
+# Beklenti değişti: KMY T skoru yakalama eklendiği için "T skoru" anahtarı da döner
+ANAHTARLAR = {"HbA1c", "GFR", "ALT", "AST", "CRP", "Kreatinin", "LDL", "T skoru"}
 
 
 @pytest.mark.parametrize("metin", ["HbA1c: 8,2", "HbA1c 8.2", "HbA1c: 8.2", "HbA1c 8,2"])
@@ -42,6 +43,7 @@ def test_tam_rapor_metni():
         "CRP": None,
         "Kreatinin": None,
         "LDL": None,  # LDL yakalama eklendiği için çıktıda yeni anahtar
+        "T skoru": None,  # Beklenti değişti: T skoru yakalama eklendi
     }
 
 
@@ -82,6 +84,37 @@ def test_ldl_yakalanir(metin, beklenen):
 @pytest.mark.parametrize("metin", ["HDL 45 mg/dL", "VLDL 30", "Total kolesterol 220", "LDL bakılmadı"])
 def test_ldl_yanlis_eslesmez(metin):
     assert klinik_degerleri_cikar(metin)["LDL"] is None
+
+
+# -------------------------------------------------------------------- T skoru
+@pytest.mark.parametrize(
+    "metin, beklenen",
+    [
+        ("T skoru -2,5", -2.5),
+        ("T-skoru: -3,1", -3.1),
+        ("T değeri -2", -2.0),
+        ("T degeri: -2.7", -2.7),
+        ("t skoru: - 2,8", -2.8),
+        ("T SKORU −3,0", -3.0),          # Unicode eksi işareti
+        ("T skor -1.1", -1.1),
+        ("T score -2.6", -2.6),
+        ("T skoru 0,5", 0.5),             # işaretsiz pozitif değer
+        ("Lomber KMY: T skoru -2,9, femur boynu Z skoru -1,0", -2.9),
+    ],
+)
+def test_t_skoru_yakalanir(metin, beklenen):
+    assert klinik_degerleri_cikar(metin)["T skoru"] == pytest.approx(beklenen)
+
+
+@pytest.mark.parametrize("metin", ["Z skoru -1,5", "AST değeri 28", "KMY yapılmadı", "ALT 31, AST 28"])
+def test_t_skoru_yanlis_eslesmez(metin):
+    assert klinik_degerleri_cikar(metin)["T skoru"] is None
+
+
+def test_t_skoru_diger_degerleri_bozmaz():
+    sonuc = klinik_degerleri_cikar("AST değeri: 28, T değeri -2,4, LDL 150")
+    assert sonuc["AST"] == 28.0 and sonuc["LDL"] == 150.0
+    assert sonuc["T skoru"] == pytest.approx(-2.4)
 
 
 # ---------------------------------------------------------------- Zor vaka

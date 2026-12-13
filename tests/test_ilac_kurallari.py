@@ -36,10 +36,13 @@ def _analiz(motor, **ek):
 
 # ---------------------------------------------------------------- Dosya ve yükleyici
 def test_gercek_dosya_yalnizca_verilen_uc_giris(ilacli_motor):
+    # Beklenti değişti: ZODINASIL girişi eklendi (dördüncü giriş). Onun alanları
+    # tests/test_zodinasil.py'de ayrıca sınanır; aşağıdaki kontroller ilk üç giriş içindir.
     veri = ilacli_motor.ilac_kurallari
     assert veri["yasakli_icd_onekleri"] == []
     tanimlar = {t["ilac_kodu"]: t for t in veri["ilaclar"]}
-    assert set(tanimlar) == {"METFORMIN_1000", "METFORMIN_500", "NEXIUM_40"}
+    assert set(tanimlar) == {"METFORMIN_1000", "METFORMIN_500", "NEXIUM_40", "ZODINASIL"}
+    tanimlar.pop("ZODINASIL")
     assert (tanimlar["METFORMIN_1000"]["guc_mg"], tanimlar["METFORMIN_1000"]["max_gunluk_tablet"]) == (1000, 3)
     assert (tanimlar["METFORMIN_500"]["guc_mg"], tanimlar["METFORMIN_500"]["max_gunluk_tablet"]) == (500, 4)
     assert tanimlar["NEXIUM_40"]["kutu_secenekleri"] == [14, 28]
@@ -306,7 +309,11 @@ def test_kapsam_eksik_alanlar_tek_uyari(ilacli_motor, ilac, alanlar, eksik_sayi)
     yanit = _analiz(ilacli_motor, ilac_adi=ilac, kutu_adedi=14)
     kapsamlar = kurallar(yanit, "KONTROL_KAPSAMI")
     assert len(kapsamlar) == 1
-    assert kapsamlar[0].mesaj.endswith(f"şu kontroller tanım eksikliğinden yapılamadı: {alanlar}.")
+    # Beklenti değişti: endswith yerine "in" — Nexium hiçbir gruba uymadığı için mesajın sonuna
+    # grup kurallarının tanımsız olduğu notu ekleniyor (Glifor grupta, notu yok).
+    assert f"şu kontroller tanım eksikliğinden yapılamadı: {alanlar}." in kapsamlar[0].mesaj
+    assert ("SUT grup kuralları" in kapsamlar[0].mesaj) == ilac.startswith("Nexium")
+    assert kurallar(yanit, "ILAC_TANIMSIZ") == []
     assert "İlaç bazlı tanım yok" not in kapsamlar[0].mesaj
     # Tanım var: bilgi kartı UYGUN olarak ayrı duruyor
     assert tek_kural(yanit, "ILAC_BAZLI_TANIM").durum == "UYGUN"
@@ -330,10 +337,15 @@ def test_kapsam_gercek_bulgular_ayri_kart(ilacli_motor):
 
 
 def test_tam_tanimli_kapsam_uyarisi_yok(tam_tanimli_motor):
+    # Beklenti değişti: Testilac tam tanımlı ama hiçbir gruba uymuyor. Eskiden ayrı ILAC_TANIMSIZ
+    # kartı çıkıyordu, artık tek KONTROL_KAPSAMI uyarısı grup kurallarının tanımsız olduğunu söylüyor.
     yanit = _tam(tam_tanimli_motor)
-    assert kurallar(yanit, "KONTROL_KAPSAMI") == []
-    assert f"{len(yanit.kural_sonuclari)} kontrol çalıştırıldı, 0 kontrol tanım eksikliğinden yapılamadı." \
-        in yanit.ozet
+    assert kurallar(yanit, "ILAC_TANIMSIZ") == []
+    kapsam = tek_kural(yanit, "KONTROL_KAPSAMI")
+    assert kapsam.mesaj.startswith("TEST_1000: ilaç bazlı kontroller tanımlı; SUT grup kuralları")
+    assert "tanımsız" in kapsam.mesaj
+    calisan = len(yanit.kural_sonuclari) - 1
+    assert f"{calisan} kontrol çalıştırıldı, 0 kontrol tanım eksikliğinden yapılamadı." in yanit.ozet
 
 
 @pytest.mark.parametrize("ilac_adi", ["Glifor 1000 mg", "Metformin 1000 mg", "Matofin 500 mg"])
@@ -382,7 +394,10 @@ def test_tam_tanimli_ilac_hepsi_uygun(tam_tanimli_motor):
     yanit = _tam(tam_tanimli_motor)
     for kod in ("ILAC_BAZLI_TANIM", "MAX_GUNLUK_DOZ", "KUTU_ADEDI", "ILAC_ICD", "ILAC_BRANS", "ILAC_RAPOR"):
         assert tek_kural(yanit, kod).durum == "UYGUN", kod
-    assert yanit.genel_durum == "UYARI"  # Testilac grupsuz: ILAC_TANIMSIZ (grup) UYARI
+    # Testilac grupsuz: genel UYARI. Beklenti değişti: kaynak eskiden ayrı ILAC_TANIMSIZ kartıydı,
+    # artık grup notunu içeren tek KONTROL_KAPSAMI uyarısı.
+    assert yanit.genel_durum == "UYARI"
+    assert [s.kural_kodu for s in yanit.kural_sonuclari if s.durum != "UYGUN"] == ["KONTROL_KAPSAMI"]
 
 
 @pytest.mark.parametrize("ek, kural, beklenen", [

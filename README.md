@@ -247,6 +247,9 @@ beyanıdır, SUT ile doğrulanmadı.
   - Tanım var ama bazı alanlar `null`: "şu kontroller tanım eksikliğinden yapılamadı: <alan
     listesi>". Boş alanlar için ayrı `MAX_GUNLUK_DOZ` / `KUTU_ADEDI` / `ILAC_*` uyarısı üretilmez.
   - İki mesaj aynı reçetede birlikte çıkmaz.
+  - İlaç bazlı tanımı olan ama hiçbir SUT grubuna uymayan ilaçta (ZODINASIL, NEXIUM_40 gibi) ayrı
+    `ILAC_TANIMSIZ` kartı çıkmaz; aynı kontrol kapsamı uyarısı grup kurallarının bu ilaç için
+    tanımsız olduğunu da belirtir. İlaç bazlı tanımı olmayan ilaçta `ILAC_TANIMSIZ` eskisi gibi çıkar.
   - Yanıtın `ozet` metni "N kontrol çalıştırıldı, M kontrol tanım eksikliğinden yapılamadı"
     içerir (N: kontrol kapsamı uyarısı dışındaki sonuç kartları; M: yapılamayan ilaç bazlı kontrol).
 - **Reçetede kutu adedi (`recete_adet_belirtildi`, eczacı beyanı, SUT ile doğrulanmadı):**
@@ -264,6 +267,23 @@ beyanıdır, SUT ile doğrulanmadı.
 - `izinli_branslar` için özel değer `"TUM_HEKIMLER"` (liste değil, tek başına): branş kısıtı
   yoktur, kontrol "bu ilaç tüm hekimlerce reçete edilebilir (SUT 4.2.38, doğrulanacak)" ile
   uygun döner. Metformin 1000 mg ve 500 mg tanımlarında bu değer kullanılır.
+- **ZODINASIL (zoledronik asit 5 mg/100 ml, eczacı beyanı + SUT 4.2.17 metni, resmi sürümle
+  doğrulanacak):** Anahtar kelime yalnızca `zodinasil` (barkod yok, başka bifosfonat yok).
+  Rapor gerekli; rapor süresi mevcut `RAPOR_SURESI` kuralıyla denetlenir.
+  - `izinli_branslar_kimin: "rapor_duzenleyen"`: branş listesi raporu düzenleyen uzmana aittir,
+    reçeteyi yazan hekime değil. `hekim_brans` listede değilse kesinti değil uyarı verilir
+    (reçeteyi başka hekim yazmış olabilir). Alan verilmeyen girişlerde davranış değişmedi.
+  - `KMY_SARTI`: eşikler girişin `kmy_sarti` bölümünde. Belirli yaş ve üzerinde ya da raporda
+    patolojik kalça kırığı varsa KMY aranmaz; aksi halde T skoru patolojik kırık, yaş ve sekonder
+    osteoporoz durumuna göre eşikle karşılaştırılır (65 yaş altı kırıksız eşik doğrulanacak).
+    T skoru girilmezse rapor metninden okunur ("T skoru -2,5", "T-skoru: -3,1", "T değeri -2").
+    Eksik bilgi (yaş, kırık, T skoru, sekonder osteoporoz, raporda kalça kırığı) sonucu
+    değiştirebiliyorsa uyarı ("KMY şartı kontrol edilemedi: eksik bilgi"), değiştirmiyorsa kesin
+    sonuç. Sekonder osteoporoz ve kalça kırığında "Belirtilmedi" "yok" değil bilinmiyor sayılır;
+    bu yüzden kesinti riski için ikisinin de "Yok" girilmesi gerekir (biri "Var" olsaydı uygun
+    olabilirdi).
+  - `KMY_TARIHI`: KMY, rapor başlangıç tarihinden önceki son `kmy_gecerlilik_yil` yıl içinde
+    olmalı; değilse kesinti riski, tarihlerden biri yoksa uyarı. KMY aranmıyorsa kart üretilmez.
 - **Yasaklı tanı kodları:** `yasakli_icd_onekleri` şu an boş liste; boşken kontrol üretilmez.
   Hangi kodların ekleneceği belirlenmedi (CSV'deki muayene/kontrol Z kodları aday olarak
   incelendi, eklenmedi).
