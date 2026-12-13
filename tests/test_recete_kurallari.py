@@ -610,6 +610,8 @@ def test_tum_yeni_alanlarla_uygun_statin(motor):
         "ICD_GECERLILIK": "UYGUN", "RECETE_GECERLILIK": "UYGUN", "RAPOR_SURESI": "UYGUN",
         "DOZ_SEMASI": "UYGUN", "RAPOR_DOZ": "UYGUN", "ILAC_TANI_UYUMU": "UYGUN",
         "RAPOR_GEREKLI": "UYGUN", "LAB_LDL": "UYGUN",
+        # Beklenti değişti: yeni LDL_ESIK kuralı (yüksek risk yolu, statin_girdi'de risk var)
+        "LDL_ESIK": "UYGUN",
     }
     assert yanit.genel_durum == "UYGUN"
     assert yanit.cikarilan_klinik_degerler["LDL"] == 160

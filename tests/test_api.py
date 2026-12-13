@@ -84,6 +84,10 @@ def test_gunluk_doz_sifir_veya_negatif(client, doz):
     ("rapor_baslangic_tarihi", "2026-13-01"), ("rapor_bitis_tarihi", 5.5),
     ("kutu_adedi", 0), ("kutu_adedi", -14), ("kutu_adedi", 14.5), ("kutu_adedi", "yirmi sekiz"),
     ("recete_adet_belirtildi", "belki"), ("recete_adet_belirtildi", 2), ("recete_adet_belirtildi", [True]),
+    ("risk_faktoru_sayisi", 4), ("risk_faktoru_sayisi", -1), ("risk_faktoru_sayisi", 1.5),
+    ("risk_faktoru_sayisi", "iki"), ("yuksek_risk_durumu", "belki"),
+    ("ldl_olcum_tarihleri", ["2026-10-01", "2026-10-04", "2026-10-08"]),
+    ("ldl_olcum_tarihleri", "2026-10-01"),
 ])
 def test_yeni_alanlar_gecersizse_422(client, alan, deger):
     yanit = client.post(URL, json={**GECERLI_ISTEK, alan: deger})
@@ -130,8 +134,10 @@ def test_arayuz_yildiz_notu_yok(sayfa):
 def test_arayuz_rapor_dozu_metin_girisi(sayfa):
     assert 'id="rapor_gunluk_doz" name="rapor_gunluk_doz" placeholder="örn. 2, 3*1 veya 2*1000 mg"' in sayfa.text
     assert 'id="ipucu-rapor-doz"' in sayfa.text
-    # rapor_gunluk_doz sayı alanı değil (metin gider). kutu_adedi sonradan sayı alanı olarak eklendi.
-    assert 'var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi"];' in sayfa.text
+    # rapor_gunluk_doz sayı alanı değil (metin gider). kutu_adedi ve risk_faktoru_sayisi
+    # sonradan sayı alanı olarak eklendi (beklenen liste bu yüzden değişti).
+    assert ('var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi", "risk_faktoru_sayisi"];'
+            in sayfa.text)
 
 
 @pytest.mark.parametrize("deger", [True, False, None])
@@ -147,8 +153,39 @@ def test_arayuz_recete_adet_uc_secenekli(sayfa):
                     '<option value="false">Belirtilmedi</option>'):
         assert secenek in sayfa.text
     # "Bilinmiyor" ("") gönderilmez; diğerleri bool'a çevrilir (rapor_var ile aynı yol)
-    assert 'var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi"];' in sayfa.text
+    # Beklenen liste değişti: yuksek_risk_durumu da aynı üç seçenekli yoldan gider
+    assert 'var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi", "yuksek_risk_durumu"];' in sayfa.text
     assert "EVET_HAYIR_ALANLARI.indexOf(ad) !== -1" in sayfa.text
+
+
+def test_ldl_olcum_tarihi_gecersizse_422_konumu(client):
+    yanit = client.post(URL, json={**GECERLI_ISTEK, "ldl_olcum_tarihleri": ["2026-10-01", "yarın"]})
+    assert yanit.status_code == 422
+    assert any(h["loc"][-2:] == ["ldl_olcum_tarihleri", 1] for h in yanit.json()["detail"])
+
+
+@pytest.mark.parametrize("ek", [
+    {"risk_faktoru_sayisi": 0}, {"risk_faktoru_sayisi": 3}, {"yuksek_risk_durumu": False},
+    {"ldl_olcum_tarihleri": []}, {"ldl_olcum_tarihleri": ["2026-10-01"]},
+    {"ldl_olcum_tarihleri": ["2026-10-01", "2026-10-04"]},
+])
+def test_statin_alanlari_kabul_edilir(client, ek):
+    assert client.post(URL, json={**GECERLI_ISTEK, **ek}).status_code == 200
+
+
+def test_arayuz_statin_alanlari(sayfa):
+    t = sayfa.text
+    assert '<label for="risk_faktoru_sayisi">Ek risk faktörü sayısı</label>' in t
+    for secenek in ('<option value="" selected>Belirtilmedi</option>', '<option value="0">0</option>',
+                    '<option value="3">3</option>'):
+        assert secenek in t
+    assert '<label for="yuksek_risk_durumu">Yüksek riskli durum</label>' in t
+    assert '<select id="yuksek_risk_durumu"' in t
+    for kutu in ("ldl_olcum_tarihi_1", "ldl_olcum_tarihi_2"):
+        assert f'<input type="date" id="{kutu}"' in t
+    # İki tarih kutusu tek listeye gider, boşlar atlanır; liste boşsa alan hiç gönderilmez
+    assert 'var LDL_TARIH_KUTULARI = ["ldl_olcum_tarihi_1", "ldl_olcum_tarihi_2"];' in t
+    assert "if (ldlTarihleri.length) yuk.ldl_olcum_tarihleri = ldlTarihleri;" in t
 
 
 def test_arayuz_uygun_ornek_tek_uyari_notu(sayfa):

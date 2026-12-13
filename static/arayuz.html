@@ -398,6 +398,36 @@
                 <p class="ipucu" id="ipucu-adet">Belirtilmediyse en küçük kutu verilmeli (eczacı beyanı).</p>
                 <p class="hata" id="hata-recete_adet_belirtildi" aria-live="polite"></p>
               </div>
+              <div class="alan">
+                <label for="risk_faktoru_sayisi">Ek risk faktörü sayısı</label>
+                <select id="risk_faktoru_sayisi" name="risk_faktoru_sayisi" aria-describedby="ipucu-risk hata-risk_faktoru_sayisi">
+                  <option value="" selected>Belirtilmedi</option>
+                  <option value="0">0</option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                </select>
+                <p class="ipucu" id="ipucu-risk">Statin: hipertansiyon, ailede erken kardiyovasküler hastalık, 65 yaş ve üzeri.</p>
+                <p class="hata" id="hata-risk_faktoru_sayisi" aria-live="polite"></p>
+              </div>
+              <div class="alan">
+                <label for="yuksek_risk_durumu">Yüksek riskli durum</label>
+                <select id="yuksek_risk_durumu" name="yuksek_risk_durumu" aria-describedby="ipucu-yuksek-risk hata-yuksek_risk_durumu">
+                  <option value="" selected>Belirtilmedi</option>
+                  <option value="true">Var</option>
+                  <option value="false">Yok</option>
+                </select>
+                <p class="ipucu" id="ipucu-yuksek-risk">Diyabet, akut koroner sendrom, MI, inme, koroner/periferik/karotid arter hastalığı, abdominal aort anevrizması.</p>
+                <p class="hata" id="hata-yuksek_risk_durumu" aria-live="polite"></p>
+              </div>
+              <div class="alan" id="ldl_olcum_tarihleri">
+                <label for="ldl_olcum_tarihi_1">1. LDL ölçüm tarihi</label>
+                <input type="date" id="ldl_olcum_tarihi_1" name="ldl_olcum_tarihi_1" aria-describedby="ipucu-ldl-tarih hata-ldl_olcum_tarihleri">
+                <label for="ldl_olcum_tarihi_2">2. LDL ölçüm tarihi</label>
+                <input type="date" id="ldl_olcum_tarihi_2" name="ldl_olcum_tarihi_2" aria-describedby="ipucu-ldl-tarih hata-ldl_olcum_tarihleri">
+                <p class="ipucu" id="ipucu-ldl-tarih">İsteğe bağlı; ikisi de girilirse ölçüm aralığı kontrol edilir.</p>
+                <p class="hata" id="hata-ldl_olcum_tarihleri" aria-live="polite"></p>
+              </div>
             </div>
           </fieldset>
         </div>
@@ -548,15 +578,20 @@
     rapor_bitis_tarihi: "Rapor bitiş tarihi",
     rapor_gunluk_doz: "Rapordaki günlük doz",
     kutu_adedi: "Kutu adedi",
-    recete_adet_belirtildi: "Reçetede kutu adedi"
+    recete_adet_belirtildi: "Reçetede kutu adedi",
+    risk_faktoru_sayisi: "Ek risk faktörü sayısı",
+    yuksek_risk_durumu: "Yüksek riskli durum",
+    ldl_olcum_tarihleri: "LDL ölçüm tarihleri"
   };
   var METIN_ALANLARI = ["ilac_adi", "icd_kodu", "hekim_brans", "rapor_metni", "tahlil_tarihi", "gunluk_doz", "recete_gun_sayisi",
     "recete_tarihi", "teslim_tarihi", "doz_semasi", "rapor_var", "rapor_baslangic_tarihi", "rapor_bitis_tarihi", "rapor_gunluk_doz",
-    "kutu_adedi", "recete_adet_belirtildi", "hasta_kodu"];
+    "kutu_adedi", "recete_adet_belirtildi", "risk_faktoru_sayisi", "yuksek_risk_durumu", "hasta_kodu"];
   // Üç seçenekli listeler: "" (bilinmiyor/belirtilmedi) gönderilmez, "true"/"false" -> bool
-  var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi"];
+  var EVET_HAYIR_ALANLARI = ["rapor_var", "recete_adet_belirtildi", "yuksek_risk_durumu"];
   // rapor_gunluk_doz metin olarak gider: "2", "3*1" ve "2*1000 mg" sunucuda çevrilir.
-  var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi"];
+  var SAYI_ALANLARI = ["gunluk_doz", "recete_gun_sayisi", "kutu_adedi", "risk_faktoru_sayisi"];
+  // LDL ölçüm tarihleri: iki tarih kutusu tek liste alanına (ldl_olcum_tarihleri) gider; boşlar atlanır
+  var LDL_TARIH_KUTULARI = ["ldl_olcum_tarihi_1", "ldl_olcum_tarihi_2"];
 
   var DURUM = {
     UYGUN:         { etiket: "UYGUN",         ikon: "✓", sinif: "uygun",   kural: "k-uygun",   sira: 2 },
@@ -688,6 +723,10 @@
       if (EVET_HAYIR_ALANLARI.indexOf(ad) !== -1) deger = (deger === "true");  // "" yukarıda atlandı
       yuk[ad] = deger;
     });
+    var ldlTarihleri = LDL_TARIH_KUTULARI
+      .map(function (id) { return document.getElementById(id).value.trim(); })
+      .filter(function (t) { return t !== ""; });
+    if (ldlTarihleri.length) yuk.ldl_olcum_tarihleri = ldlTarihleri;
     var gecmis = [];
     gecmisKap.querySelectorAll(".gecmis-satir").forEach(function (s) {
       var ad = s.querySelector('[data-rol="ilac_adi"]').value.trim();
@@ -732,6 +771,11 @@
         hedefGirdi = satir.querySelector('[data-rol="' + (alt || "ilac_adi") + '"]');
         hataP = satir.querySelector('[data-rol="hata"]');
         etiket = ALAN_ADLARI.gecmis_ilaclar + " " + (loc[1] + 1) + ". satır – " + (ALAN_ADLARI[alt] || "değer");
+      } else if (alan === "ldl_olcum_tarihleri") {
+        // Hata tek tarihe aitse (loc[1] = 0/1) o kutu, değilse ilk kutu işaretlenir
+        hedefGirdi = document.getElementById(LDL_TARIH_KUTULARI[typeof loc[1] === "number" ? loc[1] : 0])
+          || document.getElementById(LDL_TARIH_KUTULARI[0]);
+        hataP = document.getElementById("hata-ldl_olcum_tarihleri");
       } else if (alan && document.getElementById(alan)) {
         hedefGirdi = document.getElementById(alan);
         hataP = document.getElementById("hata-" + alan);

@@ -86,6 +86,26 @@ class ReceteGirdi(BaseModel):
             "boş = bilinmiyor. Belirtilmediyse en küçük kutu verilmeli (eczacı beyanı)."
         ),
     )
+    # --- Statin LDL eşiği (eczacı beyanı + SUT 4.2.28 metni, resmi sürümle doğrulanacak) ---
+    risk_faktoru_sayisi: Optional[int] = Field(
+        default=None, ge=0, le=3,
+        description=(
+            "Ek risk faktörü sayısı (0-3): hipertansiyon, ailede erken kardiyovasküler hastalık, "
+            "65 yaş ve üzeri. Boş = bilinmiyor."
+        ),
+    )
+    yuksek_risk_durumu: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Yüksek riskli durum var mı: diyabet, akut koroner sendrom, MI, inme, koroner arter "
+            "hastalığı, periferik arter hastalığı, abdominal aort anevrizması, karotid arter "
+            "hastalığı. true = var, false = yok, boş = bilinmiyor."
+        ),
+    )
+    ldl_olcum_tarihleri: Optional[List[date]] = Field(
+        default=None, max_length=2,
+        description="LDL ölçüm tarihleri (en fazla 2, YYYY-MM-DD).",
+    )
 
     @field_validator("rapor_gunluk_doz", mode="before")
     @classmethod

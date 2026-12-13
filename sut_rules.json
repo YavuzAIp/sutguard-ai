@@ -91,6 +91,16 @@
           "not": "Yalnızca varlık kontrolü, eşik yok: LDL içermeyen rapor kesinti nedeni (eczacı beyanı, SUT ile doğrulanmadı)"
         }
       ],
+      "ldl_esikleri": {
+        "risk_yollari": [
+          {"yol": "a", "ldl_buyuktur": 190, "min_risk_faktoru": 0},
+          {"yol": "b", "ldl_buyuktur": 160, "min_risk_faktoru": 2},
+          {"yol": "c", "ldl_buyuktur": 130, "min_risk_faktoru": 3}
+        ],
+        "yuksek_risk_ldl_buyuktur": 70,
+        "olcum_araligi_min_gun": 7,
+        "not": "eczacı beyanı + SUT 4.2.28 metni, resmi sürümle doğrulanacak"
+      },
       "clinical_warnings": [
         {
           "test_name": "ALT",

@@ -80,6 +80,8 @@ def _ay_ekle(tarih: date, ay: int) -> date:
 
 
 ECZACI_BEYANI = "eczacı beyanı, SUT ile doğrulanmadı"
+# Statin LDL eşiği ve ölçüm aralığı kurallarının kaynak notu
+SUT_4228_NOTU = "eczacı beyanı + SUT 4.2.28 metni, resmi sürümle doğrulanacak"
 _GUN_ADLARI = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
 # Reçete geçerlilik sayım yöntemleri (eczacıyla doğrulanacak):
 #   A = reçete günü sayılmaz, ertesi günden N iş günü;  B = reçete günü dahil N iş günü.
@@ -104,6 +106,26 @@ _KONTROL_ALANLARI = (
     ("kutu_secenekleri", "kutu (kutu_secenekleri)"),
 )
 _KAPSAM_ADI = "Kontrol Kapsamı"
+
+
+def _ldl_olcum_araligi(girdi: ReceteGirdi, esikler: dict) -> List[SutKuralSonuc]:
+    """İki LDL ölçümü arasındaki gün (eczacı beyanı + SUT 4.2.28, doğrulanacak).
+    İki tarih verilmemişse kart üretilmez."""
+    tarihler = girdi.ldl_olcum_tarihleri or []
+    if len(tarihler) != 2:
+        return []
+    gun = abs((tarihler[1] - tarihler[0]).days)
+    en_az = esikler["olcum_araligi_min_gun"]
+    ad = "LDL Ölçüm Aralığı"
+    if gun < en_az:
+        return [_sonuc(
+            "LDL_OLCUM_ARALIGI", ad, "UYARI",
+            f"İki LDL ölçümü arasında {gun} gün var ({en_az} günden yakın). Eczacıya göre devam "
+            f"raporunda da gerekli; SUT yenilemede yeni tetkik istemiyor, netleşecek ({SUT_4228_NOTU}).",
+            "LDL ölçüm tarihlerini rapordan kontrol edin.",
+        )]
+    return [_sonuc("LDL_OLCUM_ARALIGI", ad, "UYGUN",
+                   f"İki LDL ölçümü arasında {gun} gün var (en az {en_az} gün) ({SUT_4228_NOTU}).")]
 
 
 def _tarih_yaz(t: date) -> str:
@@ -298,7 +320,33 @@ class SutKuralMotoru:
                         f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
                         "'deger_zorunlu' true ya da false olmalı."
                     )
+            if "ldl_esikleri" in grup:
+                self._ldl_esiklerini_dogrula(grup["ldl_esikleri"], grup.get("group_code"))
         return veri
+
+    def _ldl_esiklerini_dogrula(self, esikler, grup_kodu) -> None:
+        def sayi_mi(x):
+            return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+        def hata(neden):
+            raise ValueError(f"{self.kural_yolu.name}: {grup_kodu} 'ldl_esikleri' {neden}.")
+
+        if not isinstance(esikler, dict):
+            hata("nesne olmalı")
+        yollar = esikler.get("risk_yollari")
+        if not isinstance(yollar, list) or not yollar:
+            hata("içinde boş olmayan 'risk_yollari' listesi olmalı")
+        for y in yollar:
+            if not isinstance(y, dict) or not isinstance(y.get("yol"), str) or not sayi_mi(y.get("ldl_buyuktur")):
+                hata("her risk yolunda 'yol' (metin) ve 'ldl_buyuktur' (sayı) olmalı")
+            m = y.get("min_risk_faktoru")
+            if not isinstance(m, int) or isinstance(m, bool) or not 0 <= m <= 3:
+                hata("'min_risk_faktoru' 0-3 arası tam sayı olmalı")
+        if not sayi_mi(esikler.get("yuksek_risk_ldl_buyuktur")):
+            hata("'yuksek_risk_ldl_buyuktur' sayı olmalı")
+        g = esikler.get("olcum_araligi_min_gun")
+        if not isinstance(g, int) or isinstance(g, bool) or g <= 0:
+            hata("'olcum_araligi_min_gun' pozitif tam sayı olmalı")
 
     def _tatilleri_yukle(self) -> frozenset:
         """
@@ -517,6 +565,7 @@ class SutKuralMotoru:
         # JSON alanları yerinde duruyor ama okunmuyor.
         sonuclar.extend(self._kontrol_rapor_gerekli(girdi, grup))
         sonuclar.extend(self._kontrol_lab(girdi, grup, degerler))
+        sonuclar.extend(self._kontrol_ldl_esik(girdi, grup, degerler))
         sonuclar.extend(self._kontrol_klinik_uyarilar(grup, degerler))
         sonuclar.extend(self._kontrol_onceki_ilac(girdi, grup))
 
@@ -969,6 +1018,66 @@ class SutKuralMotoru:
             return [_sonuc(kod, ad, "KESINTI_RISKI", f"{on_ek}; reçetede rapor yok.",
                            "Hekimden ilaç kullanım raporu isteyin.")]
         return [_sonuc(kod, ad, "UYGUN", f"{on_ek}; rapor var.")]
+
+    @staticmethod
+    def _kontrol_ldl_esik(
+        girdi: ReceteGirdi, grup: dict, degerler: Dict[str, Optional[float]]
+    ) -> List[SutKuralSonuc]:
+        """
+        Statin LDL eşiği (eczacı beyanı + SUT 4.2.28, doğrulanacak). Eşikler sut_rules.json
+        ldl_esikleri'nde. Yalnızca LDL rapor metninden okunduysa çalışır; LDL yoksa karar
+        mevcut varlık kuralına (LAB_LDL) aittir.
+        """
+        esikler = grup.get("ldl_esikleri")
+        ldl = degerler.get("LDL")
+        if not esikler or ldl is None:
+            return []
+        risk, yuksek = girdi.risk_faktoru_sayisi, girdi.yuksek_risk_durumu
+        yr_esik = esikler["yuksek_risk_ldl_buyuktur"]
+        kod, ad = "LDL_ESIK", "LDL Eşik Kontrolü"
+
+        risk_yolu = next((
+            y for y in esikler["risk_yollari"]
+            if ldl > y["ldl_buyuktur"]
+            and (y["min_risk_faktoru"] == 0 or (risk is not None and risk >= y["min_risk_faktoru"]))
+        ), None)
+
+        if risk_yolu is not None:
+            kosul = f"LDL > {risk_yolu['ldl_buyuktur']:g}"
+            if risk_yolu["min_risk_faktoru"]:
+                kosul += f" ve en az {risk_yolu['min_risk_faktoru']} ek risk faktörü ({risk})"
+            return [
+                _sonuc(kod, ad, "UYGUN",
+                       f"LDL = {ldl:g}; ({risk_yolu['yol']}) yolu sağlanıyor: {kosul} ({SUT_4228_NOTU})."),
+                *_ldl_olcum_araligi(girdi, esikler),  # yalnızca (a)(b)(c) yolunda
+            ]
+        if yuksek is True and ldl > yr_esik:
+            return [_sonuc(kod, ad, "UYGUN",
+                           f"LDL = {ldl:g}; yüksek riskli durum var ve LDL > {yr_esik:g} "
+                           f"({SUT_4228_NOTU}).")]
+        if ldl <= yr_esik:
+            return [_sonuc(kod, ad, "KESINTI_RISKI",
+                           f"LDL = {ldl:g}; {yr_esik:g} ve altında, hiçbir eşik koşulu sağlanmıyor "
+                           f"({SUT_4228_NOTU}).",
+                           "Statin raporunun LDL eşiğini hekimle görüşün.")]
+        # Eksik bilgi yalnızca sonucu değiştirebilecekse UYARI: yüksek riskli durum bilinmiyorsa
+        # (LDL > yüksek risk eşiği) her zaman; risk faktörü sayısı bilinmiyorsa ancak LDL bir risk
+        # yolunun eşiğini aşıyorsa (örn. LDL 100'de hiçbir risk sayısı uygunluk sağlamaz).
+        eksik = []
+        if risk is None and any(ldl > y["ldl_buyuktur"] for y in esikler["risk_yollari"]):
+            eksik.append("ek risk faktörü sayısı")
+        if yuksek is None:
+            eksik.append("yüksek riskli durum")
+        if not eksik:
+            risk_metni = "ek risk faktörü sayısı bilinmiyor" if risk is None else f"{risk} ek risk faktörü"
+            return [_sonuc(kod, ad, "KESINTI_RISKI",
+                           f"LDL = {ldl:g}; {risk_metni}, yüksek riskli durum yok: "
+                           f"eşik koşulu sağlanmıyor ({SUT_4228_NOTU}).",
+                           "Statin raporunun LDL eşiğini hekimle görüşün.")]
+        return [_sonuc(kod, ad, "UYARI",
+                       f"LDL = {ldl:g}; risk faktörü bilgisi eksik ({', '.join(eksik)}), eşik kontrolü "
+                       f"tamamlanamadı ({SUT_4228_NOTU}).",
+                       "Ek risk faktörü sayısını ve yüksek riskli durumu girin.")]
 
     @staticmethod
     def _kontrol_lab(

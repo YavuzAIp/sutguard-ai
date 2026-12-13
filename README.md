@@ -212,6 +212,20 @@ Aşağıdaki kurallar bir eczacının aktardığı uygulamaya dayanır. JSON'da 
   `rapor_var=false` kesinti riski, belirtilmemişse uyarı.
 - **LDL (statin, `LAB_LDL`):** Yalnızca varlık kontrolü, eşik yok. Rapor metni var ama LDL
   yoksa kesinti riski, rapor metni hiç yoksa uyarı.
+- **Statin LDL eşiği (`LDL_ESIK`, eczacı beyanı + SUT 4.2.28 metni, resmi sürümle
+  doğrulanacak):** Eşikler `sut_rules.json` → `GRUP_C_STATIN.ldl_esikleri`. Yalnızca LDL rapor
+  metninden okunduysa çalışır (LDL yoksa varlık kuralı `LAB_LDL` aynen karar verir).
+  - Uygun: (a) LDL tek başına eşiği aşıyor, (b)/(c) LDL eşiği aşıyor ve yeterli ek risk
+    faktörü var (`risk_faktoru_sayisi`, 0-3), ya da yüksek riskli durum var
+    (`yuksek_risk_durumu`) ve LDL yüksek risk eşiğini aşıyor.
+  - Uygun değilse: LDL yüksek risk eşiği ve altındaysa ya da sonucu değiştirebilecek bilgi
+    eksik değilse kesinti riski; eksik bilgi sonucu değiştirebilecekse uyarı ("risk faktörü
+    bilgisi eksik, eşik kontrolü tamamlanamadı"). Örn. LDL hiçbir risk yolunun eşiğini
+    aşmıyorsa risk faktörü sayısı sonucu değiştirmez; yüksek risk "Yok" ise kesinti riski.
+- **LDL ölçüm aralığı (`LDL_OLCUM_ARALIGI`):** Eşiği (a)(b)(c) yolundan geçen reçetede iki ölçüm
+  tarihi (`ldl_olcum_tarihleri`) verilmişse ve aralık `olcum_araligi_min_gun`'den kısaysa uyarı
+  ("eczacıya göre devam raporunda da gerekli; SUT yenilemede yeni tetkik istemiyor, netleşecek").
+  Yüksek risk yolunda ya da iki tarih yoksa kart üretilmez.
 - **Yıldızlı ICD kodları:** Hekimler yalnızca kodu girdiği için yıldızlı kayıtla eşleşme artık
   UYGUN; yıldız yalnızca bilgi olarak mesajda geçer.
 

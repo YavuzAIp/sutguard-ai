@@ -47,7 +47,9 @@ def adalimumab_girdi(**degisiklikler) -> ReceteGirdi:
 
 
 def statin_girdi(**degisiklikler) -> ReceteGirdi:
-    """Statin reçetesi: rapor gerekli (rapor_var=True) ve raporda LDL var."""
+    """Statin reçetesi: rapor gerekli (rapor_var=True) ve raporda LDL var.
+    yuksek_risk_durumu=True sonradan eklendi: LDL_ESIK kuralı risk bilgisi olmadan LDL 160'ta
+    UYARI verir; uygun statin örneğinin uygun kalması için yüksek risk yolu (LDL > 70) kullanılır."""
     veri = dict(
         ilac_adi="Atorvastatin 20 mg",
         icd_kodu="E78",
@@ -56,6 +58,7 @@ def statin_girdi(**degisiklikler) -> ReceteGirdi:
         gunluk_doz=1,
         recete_gun_sayisi=30,
         rapor_var=True,
+        yuksek_risk_durumu=True,
         **TARIHLER,
     )
     veri.update(degisiklikler)
