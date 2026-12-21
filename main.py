@@ -10,7 +10,6 @@ from fastapi import (
     Depends,
     FastAPI,
     HTTPException,
-    Path as YolParametresi,
     Query,
     Request,
     Response,
@@ -44,16 +43,37 @@ from istatistik import (
 )
 from rule_engine import GecmisKaynagiHatasi, SutKuralMotoru
 from schemas import (
-    HASTA_KODU_DESENI,
     AnalizYaniti,
+    AsistanDurumu,
+    AsistanSorusu,
+    AsistanYaniti,
     BenYaniti,
     GirisIstegi,
+    HastaGecmisSorgu,
     HastaGecmisYaniti,
     IcdSorguYaniti,
     IstatistikOzeti,
+    KaynakDurumu,
     MesajYaniti,
     ReceteGirdi,
+    ReceteKaydiYaniti,
+    ReceteSorgu,
     SifreDegistirIstegi,
+)
+from asistan import (
+    GENEL_HATA as ASISTAN_GENEL_HATA,
+    AsistanHatasi,
+    EczaciAsistani,
+    KullanimSinirlayici,
+    KullanimSiniriHatasi,
+    asistan_ortamdan,
+)
+from veri_kaynagi import (
+    MOD_KAPALI,
+    KayitBulunamadi,
+    VeriKaynagi,
+    VeriKaynagiHatasi,
+    veri_kaynagi_ortamdan,
 )
 
 KLASOR = Path(__file__).resolve().parent
@@ -71,6 +91,9 @@ STIL_DOSYALARI = {"/stil.css": STATIK / "stil.css", "/arayuz.css": STATIK / "ara
 JS_KLASORU = STATIK / "js"
 
 AUTH_ONEKI = "/api/v1/auth/"
+MEDULA_ONEKI = "/api/v1/medula/"
+HASTA_ONEKI = "/api/v1/hasta/"
+ASISTAN_ONEKI = "/api/v1/asistan/"
 KORUMALI_SAYFALAR = frozenset({"/arayuz", "/hesap"})
 GUVENLI_YONTEMLER = frozenset({"GET", "HEAD", "OPTIONS"})
 CSRF_BASLIGI = "x-requested-with"
@@ -118,6 +141,20 @@ def get_kimlik_deposu() -> Optional[KimlikDeposu]:
     return kimlik_deposu_ortamdan()
 
 
+@lru_cache(maxsize=1)
+def get_veri_kaynagi() -> Optional[VeriKaynagi]:
+    """MEDULA_MOD=kapali (varsayılan): None. sahte: sentetik kaynak. Diğer değerler: açılış hatası.
+    Gerçek Medula/SGK bağlantısı yoktur."""
+    return veri_kaynagi_ortamdan()
+
+
+@lru_cache(maxsize=1)
+def get_asistan() -> Optional[EczaciAsistani]:
+    """ASISTAN_MOD=kapali (varsayılan): None. sahte: ağsız sabit yanıt. llm: AUTH_AKTIF=1 ve
+    sağlayıcı ortam değişkenleri şart. Tanımsız değer ya da eksik koşul: açılış hatası."""
+    return asistan_ortamdan()
+
+
 def _kimlik_deposu() -> Optional[KimlikDeposu]:
     return app.dependency_overrides.get(get_kimlik_deposu, get_kimlik_deposu)()
 
@@ -128,6 +165,10 @@ async def lifespan(app: FastAPI):
     app.dependency_overrides.get(get_motor, get_motor)()
     # AUTH_AKTIF=1 ve DATABASE_URL yoksa burada anlaşılır bir hatayla başlamaz.
     _kimlik_deposu()
+    # Geçersiz MEDULA_MOD değeri de açılışta hata verir.
+    app.dependency_overrides.get(get_veri_kaynagi, get_veri_kaynagi)()
+    # Geçersiz ASISTAN_MOD ya da AUTH_AKTIF=1 olmadan llm: açılış hatası.
+    app.dependency_overrides.get(get_asistan, get_asistan)()
     yield
 
 
@@ -165,7 +206,9 @@ async def guvenlik_katmani(request: Request, call_next):
         depo = _kimlik_deposu()
         # CSRF: durum değiştiren isteklerde özel başlık zorunlu. Auth uç noktalarında her zaman,
         # diğer uç noktalarda AUTH_AKTIF=1 iken (AUTH_AKTIF=0'da eski istemciler bozulmasın).
-        if (request.method not in GUVENLI_YONTEMLER and (yol.startswith(AUTH_ONEKI) or depo is not None)
+        # Asistan uç noktası yeni olduğu için onda da her zaman zorunlu.
+        if (request.method not in GUVENLI_YONTEMLER
+                and (yol.startswith((AUTH_ONEKI, ASISTAN_ONEKI)) or depo is not None)
                 and not request.headers.get(CSRF_BASLIGI)):
             yanit = JSONResponse(status_code=403,
                                  content={"detail": "İstek reddedildi: X-Requested-With başlığı eksik."})
@@ -192,8 +235,9 @@ async def guvenlik_katmani(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def dogrulama_hatasi(request: Request, hata: RequestValidationError):
-    """Auth uç noktalarında 422 yanıtı girilen değeri (şifre olabilir) geri yazmaz."""
-    if not request.url.path.startswith(AUTH_ONEKI):
+    """Auth, Medula, hasta ve asistan uç noktalarında 422 yanıtı girilen değeri (şifre, reçete no,
+    hasta kodu, şikayet metni) geri yazmaz."""
+    if not request.url.path.startswith((AUTH_ONEKI, MEDULA_ONEKI, HASTA_ONEKI, ASISTAN_ONEKI)):
         return await request_validation_exception_handler(request, hata)
     detay = [{k: v for k, v in h.items() if k not in ("input", "ctx", "url")} for h in hata.errors()]
     return JSONResponse(status_code=422, content={"detail": detay})
@@ -218,8 +262,13 @@ def recete_analiz(
     kural_motoru: SutKuralMotoru = Depends(get_motor),
     hasta_deposu: Optional[HastaDeposu] = Depends(get_hasta_deposu),
     istatistik_deposu: Optional[IstatistikDeposu] = Depends(get_istatistik_deposu),
+    veri_kaynagi: Optional[VeriKaynagi] = Depends(get_veri_kaynagi),
 ) -> AnalizYaniti:
-    kaynak = hasta_deposu.ilac_gecmisi if hasta_deposu is not None else None
+    # MEDULA_MOD açıksa (şu an yalnızca sahte) geçmiş o kaynaktan, değilse eskisi gibi veritabanından.
+    if veri_kaynagi is not None:
+        kaynak = veri_kaynagi.gecmis_kaynagi()
+    else:
+        kaynak = hasta_deposu.ilac_gecmisi if hasta_deposu is not None else None
     try:
         yanit = kural_motoru.analiz_et(girdi, gecmis_kaynagi=kaynak)
     except Exception as hata:
@@ -261,12 +310,15 @@ def istatistik_ozeti(
         raise HTTPException(status_code=503, detail="İstatistik veritabanına ulaşılamadı.")
 
 
-@app.get("/api/v1/hasta/{kod}/gecmis", response_model=HastaGecmisYaniti)
+@app.post("/api/v1/hasta/gecmis", response_model=HastaGecmisYaniti)
 def hasta_gecmisi(
-    kod: str = YolParametresi(..., pattern=HASTA_KODU_DESENI),
+    istek: HastaGecmisSorgu,
     hasta_deposu: Optional[HastaDeposu] = Depends(get_hasta_deposu),
 ) -> HastaGecmisYaniti:
-    """Yalnızca is_synthetic=true hastaların ilaç geçmişi; diğerleri 404."""
+    """Yalnızca is_synthetic=true hastaların ilaç geçmişi; diğerleri 404.
+    Hasta kodu URL'de değil gövdede: sunucu erişim günlüğüne düşmez (eski GET /hasta/{kod}/gecmis
+    kaldırıldı). 422 yanıtı girilen kodu geri yazmaz."""
+    kod = istek.hasta_kodu
     if hasta_deposu is None:
         raise HTTPException(status_code=503, detail="Veritabanı yapılandırılmamış (DATABASE_URL tanımlı değil).")
     try:
@@ -276,6 +328,75 @@ def hasta_gecmisi(
     if gecmis is None:
         raise HTTPException(status_code=404, detail="Sentetik hasta kaydı bulunamadı.")
     return HastaGecmisYaniti(hasta_kodu=kod.strip().upper(), gecmis_ilaclar=gecmis)
+
+
+@app.get("/api/v1/kaynak/durum", response_model=KaynakDurumu)
+def kaynak_durumu(veri_kaynagi: Optional[VeriKaynagi] = Depends(get_veri_kaynagi)) -> KaynakDurumu:
+    """Yalnızca MEDULA_MOD değeri (kapali/sahte); başka bilgi yok. Panel rozeti bunu gösterir."""
+    return KaynakDurumu(mod=MOD_KAPALI if veri_kaynagi is None else veri_kaynagi.ad)
+
+
+@app.post("/api/v1/medula/recete", response_model=ReceteKaydiYaniti)
+def medula_recete(
+    istek: ReceteSorgu,
+    veri_kaynagi: Optional[VeriKaynagi] = Depends(get_veri_kaynagi),
+) -> ReceteKaydiYaniti:
+    """Reçeteyi veri kaynağından getirir. Şu an yalnızca sahte (sentetik) kaynak; gerçek Medula yok.
+    Reçete numarası URL'de değil gövdede: sunucu erişim günlüğüne (istek satırı) düşmez.
+    Hata yanıtları istenen reçete numarasını içermez."""
+    if veri_kaynagi is None:
+        raise HTTPException(status_code=404, detail="Medula veri kaynağı kapalı.")
+    try:
+        k = veri_kaynagi.recete_getir(istek.recete_no)
+    except KayitBulunamadi:
+        raise HTTPException(status_code=404, detail="Reçete bulunamadı.")
+    except VeriKaynagiHatasi:
+        raise HTTPException(status_code=503, detail="Veri kaynağına ulaşılamadı.")
+    return ReceteKaydiYaniti(
+        kaynak=veri_kaynagi.ad, sentetik=k.sentetik, recete_no=k.recete_no, hasta_kodu=k.hasta_kodu,
+        ilac_adi=k.ilac_adi, icd_kodu=k.icd_kodu, ek_tani_kodlari=list(k.ek_tani_kodlari),
+        hekim_brans=k.hekim_brans, recete_tarihi=k.recete_tarihi, doz_semasi=k.doz_semasi,
+        kutu_adedi=k.kutu_adedi,
+    )
+
+
+# --------------------------------------------------------------- Eczacı Asistanı
+# Yalnızca eczacı içindir. Soru metni ve cevap loglanmaz, veritabanına yazılmaz; audit_log'a
+# yalnızca "asistan_sorusu" olayı (zaman, kullanıcı no, IP özeti) düşer.
+@app.get("/api/v1/asistan/durum", response_model=AsistanDurumu)
+def asistan_durumu(asistan: Optional[EczaciAsistani] = Depends(get_asistan)) -> AsistanDurumu:
+    """Yalnızca mod bilgisi (kapali/sahte/llm). Panel bölümü buna göre görünür."""
+    return AsistanDurumu(mod=MOD_KAPALI if asistan is None else asistan.mod)
+
+
+def _asistan_hazir(request: Request, asistan: Optional[EczaciAsistani] = Depends(get_asistan)) -> EczaciAsistani:
+    """Gövde doğrulamasından ÖNCE çalışır: kapalıysa 404, sınır aşıldıysa 429 (geçersiz/PII içeren
+    denemeler de sınıra sayılır)."""
+    if asistan is None:
+        raise HTTPException(status_code=404, detail="Eczacı asistanı kapalı.")
+    oturum = getattr(request.state, "oturum", None)
+    anahtar = KullanimSinirlayici.anahtar(oturum.user_id if oturum else None, _ip(request))
+    try:
+        asistan.sinirlayici.say(anahtar)
+    except KullanimSiniriHatasi:
+        raise HTTPException(status_code=429, detail="Çok fazla soru. Bir dakika sonra tekrar deneyin.")
+    return asistan
+
+
+@app.post("/api/v1/asistan/soru", response_model=AsistanYaniti)
+def asistan_sorusu(soru: AsistanSorusu, request: Request,
+                   asistan: EczaciAsistani = Depends(_asistan_hazir)) -> AsistanYaniti:
+    depo = _kimlik_deposu()
+    if depo is not None:
+        oturum = getattr(request.state, "oturum", None)
+        try:
+            depo.olay_kaydet("asistan_sorusu", oturum.user_id if oturum else None, _ip(request))
+        except KimlikHatasi:
+            raise HTTPException(status_code=503, detail="Kimlik doğrulama servisine ulaşılamadı.")
+    try:
+        return asistan.cevapla(soru)
+    except AsistanHatasi:
+        raise HTTPException(status_code=503, detail=ASISTAN_GENEL_HATA)
 
 
 @app.get("/api/v1/icd/{kod:path}", response_model=IcdSorguYaniti)

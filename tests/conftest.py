@@ -44,9 +44,12 @@ def veritabani_ortamini_izole_et(monkeypatch):
     """Geliştiricinin ortamında DATABASE_URL olsa bile testler gerçek veritabanına bağlanmaz."""
     import main
 
-    for ad in ("DATABASE_URL", "ISTATISTIK_AKTIF", "AUTH_AKTIF", "COOKIE_SECURE", "IP_HASH_ANAHTARI"):
+    for ad in ("DATABASE_URL", "ISTATISTIK_AKTIF", "AUTH_AKTIF", "COOKIE_SECURE", "IP_HASH_ANAHTARI",
+               "MEDULA_MOD", "ASISTAN_MOD", "ASISTAN_API_ANAHTARI", "ASISTAN_SAGLAYICI_URL",
+               "ASISTAN_MODEL"):
         monkeypatch.delenv(ad, raising=False)
-    onbellekler = (main.get_hasta_deposu, main.get_istatistik_deposu, main.get_kimlik_deposu)
+    onbellekler = (main.get_hasta_deposu, main.get_istatistik_deposu, main.get_kimlik_deposu,
+                   main.get_veri_kaynagi, main.get_asistan)
     for f in onbellekler:
         f.cache_clear()
     yield

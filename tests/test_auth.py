@@ -321,11 +321,15 @@ def test_auth_kapaliyken_eski_davranis(kapali):
     assert kapali.get("/").json()["durum"] == "calisiyor"
 
 
+# DEĞİŞİKLİK GEREKÇESİ: GET /api/v1/hasta/{kod}/gecmis kaldırıldı (hasta kodu URL'de
+# erişim günlüğüne düşüyordu); koruma artık POST /api/v1/hasta/gecmis için sınanır.
+# Yeni GET /api/v1/kaynak/durum da diğer API'ler gibi oturum ister.
 KORUMALI_API = [
     ("POST", "/api/v1/recete-analiz"),
     ("GET", "/api/v1/icd/E11"),
     ("GET", "/api/v1/istatistik/ozet"),
-    ("GET", "/api/v1/hasta/HASTA-0001/gecmis"),
+    ("POST", "/api/v1/hasta/gecmis"),
+    ("GET", "/api/v1/kaynak/durum"),
 ]
 
 

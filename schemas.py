@@ -171,8 +171,88 @@ class IcdSorguYaniti(BaseModel):
     )
 
 
+class HastaGecmisSorgu(BaseModel):
+    """POST /api/v1/hasta/gecmis gövdesi. Hasta kodu URL'de taşınmaz (erişim günlüğüne düşmesin)."""
+
+    hasta_kodu: str = Field(..., pattern=HASTA_KODU_DESENI)
+
+    def __repr__(self) -> str:
+        return "HastaGecmisSorgu(hasta_kodu=***)"
+
+    __str__ = __repr__
+
+
+# --------------------------------------------------------------- Eczacı Asistanı
+# Şikayet metni modele gitmeden önce bu kalıplar için taranır; bulunursa 422 (değer geri yazılmaz).
+KISISEL_VERI_KALIPLARI = (
+    re.compile(r"(?<!\d)\d{11}(?!\d)"),                          # 11 haneli sayı (TC kimlik no)
+    re.compile(r"(?:\+?\d[\s\-().]{0,2}){10,}"),                 # telefon: 10+ rakam (ayraçlı)
+    re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+"),                      # e-posta
+    re.compile(r"\bHASTA-\d+", re.IGNORECASE),                    # sentetik hasta kodu
+    re.compile(r"\bSNT-\d+", re.IGNORECASE),                      # sentetik reçete no
+)
+KISISEL_VERI_MESAJI = (
+    "Metin kişisel veri içeriyor gibi görünüyor (TC kimlik no, telefon, e-posta, hasta kodu ya da "
+    "reçete no). Bunları silip yeniden deneyin."
+)
+
+
+def kisisel_veri_var_mi(metin: str) -> bool:
+    return any(k.search(metin) for k in KISISEL_VERI_KALIPLARI)
+
+
+class AsistanSorusu(BaseModel):
+    """POST /api/v1/asistan/soru gövdesi. Hasta kimliği alanı yoktur; başka alan kabul edilmez."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sikayet: str = Field(..., min_length=1, max_length=1000)
+    yas_grubu: Literal["yetiskin", "cocuk", "yasli", "bilinmiyor"]
+    gebelik_emzirme: Literal["evet", "hayir", "bilinmiyor"]
+
+    @field_validator("sikayet")
+    @classmethod
+    def _sikayet_dogrula(cls, deger: str) -> str:
+        deger = deger.strip()
+        if not deger:
+            raise ValueError("Şikayet metni boş olamaz.")
+        if kisisel_veri_var_mi(deger):
+            raise ValueError(KISISEL_VERI_MESAJI)
+        return deger
+
+    def __repr__(self) -> str:  # soru metni log/hata çıktısına düşmesin
+        return f"AsistanSorusu(sikayet=***, yas_grubu={self.yas_grubu!r}, gebelik_emzirme={self.gebelik_emzirme!r})"
+
+    __str__ = __repr__
+
+
+class AsistanYaniti(BaseModel):
+    """Sabit yanıt şeması. 'uyari' her zaman sunucunun sabit metnidir."""
+
+    mod: Literal["sahte", "llm"]
+    kirmizi_bayrak_var: bool
+    hekime_yonlendir: bool
+    sorulacak_sorular: List[str] = Field(default_factory=list)
+    kirmizi_bayraklar: List[str] = Field(default_factory=list)
+    secenek_siniflari: List[str] = Field(default_factory=list)
+    danismanlik_notlari: List[str] = Field(default_factory=list)
+    uyari: str
+
+
+class AsistanDurumu(BaseModel):
+    """GET /api/v1/asistan/durum yanıtı: yalnızca mod."""
+
+    mod: Literal["kapali", "sahte", "llm"]
+
+
+class KaynakDurumu(BaseModel):
+    """GET /api/v1/kaynak/durum yanıtı: yalnızca veri kaynağı modu."""
+
+    mod: Literal["kapali", "sahte"]
+
+
 class HastaGecmisYaniti(BaseModel):
-    """GET /api/v1/hasta/{kod}/gecmis yanıtı (yalnızca sentetik hastalar)."""
+    """POST /api/v1/hasta/gecmis yanıtı (yalnızca sentetik hastalar)."""
 
     hasta_kodu: str
     gecmis_ilaclar: List[GecmisIlac] = Field(default_factory=list)
@@ -235,6 +315,28 @@ class SifreDegistirIstegi(BaseModel):
         return "SifreDegistirIstegi(mevcut_sifre=***, yeni_sifre=***)"
 
     __str__ = __repr__
+
+
+class ReceteSorgu(BaseModel):
+    """POST /api/v1/medula/recete gövdesi (numara URL'de olmasın, erişim günlüğüne düşmesin)."""
+
+    recete_no: str = Field(..., min_length=1, max_length=32)
+
+
+class ReceteKaydiYaniti(BaseModel):
+    """POST /api/v1/medula/recete yanıtı. Şu an yalnızca sahte kaynak (sentetik)."""
+
+    kaynak: str
+    sentetik: bool
+    recete_no: str
+    hasta_kodu: str
+    ilac_adi: str
+    icd_kodu: str
+    ek_tani_kodlari: List[str] = Field(default_factory=list)
+    hekim_brans: str
+    recete_tarihi: date
+    doz_semasi: Optional[str] = None
+    kutu_adedi: Optional[int] = None
 
 
 class BenYaniti(BaseModel):

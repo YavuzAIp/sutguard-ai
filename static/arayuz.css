@@ -78,6 +78,26 @@ body {
 .logo { display: flex; align-items: center; gap: 10px; text-decoration: none; font-size: 20px; font-weight: 700; color: #fff; }
 .logo .alt-ad { font-size: 14px; color: #BFE3DA; margin-left: 12px; font-weight: 400; }
 .uyg-sag { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; }
+.sentetik-uyari {
+  margin: 0 0 1rem; padding: 10px 14px; border-radius: 8px; font-weight: 600;
+  color: var(--uyari); background: var(--uyari-zemin); border: 1px solid var(--uyari);
+}
+.sentetik-uyari[hidden] { display: none; }
+
+/* Eczacı Asistanı */
+.asistan-kap[hidden] { display: none; }
+.asistan-secimler { display: flex; flex-wrap: wrap; gap: 1rem; }
+.asistan-secimler .alan { flex: 1 1 12rem; }
+.asistan-hekim {
+  margin: 1rem 0 .5rem; padding: 12px 14px; border-radius: 8px; font-weight: 700; font-size: 1.05rem;
+  color: var(--kesinti); background: var(--kesinti-zemin); border: 2px solid var(--kesinti);
+}
+.asistan-kart { border: 1px solid var(--kenar, #ccc); border-left: 4px solid var(--metin-soluk); border-radius: 8px; padding: .6rem 1rem; margin: .75rem 0; }
+.asistan-kart h3 { font-size: 1rem; margin: 0 0 .4rem; }
+.asistan-kart ul { margin: 0; padding-left: 1.2rem; }
+.asistan-kart.kirmizi { border-left-color: var(--kesinti); background: var(--kesinti-zemin); }
+.asistan-kart.kirmizi h3 { color: var(--kesinti); }
+.asistan-uyari { font-size: .9rem; font-weight: 600; color: var(--uyari); background: var(--uyari-zemin); border-radius: 8px; padding: 8px 12px; }
 .ust-rozet { font-size: 13px; background: #0F6B5C; border: 1px solid #3E9886; border-radius: 999px; padding: 5px 12px; }
 .ayrac { width: 1px; height: 24px; background: #3E9886; margin: 0 6px; }
 .uyg-sag a, .uyg-sag .ust-cikis {

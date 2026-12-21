@@ -17,7 +17,8 @@
   <a class="logo" href="/tanitim"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg><span>SUTGuard AI</span><span class="alt-ad">Eczane karar destek paneli</span></a>
   <div class="uyg-sag">
     <span class="ust-rozet">Veri: sentetik (demo)</span>
-    <span class="ust-rozet">Medula: bağlantı yok</span>
+    <!-- Metni /js/arayuz.js, GET /api/v1/kaynak/durum yanıtına göre günceller -->
+    <span class="ust-rozet" id="kaynak-rozet">Medula: bağlantı yok</span>
     <!-- Oturum varsa (AUTH_AKTIF=1) eczane adı ve çıkış gösterilir; yoksa gizli kalır -->
     <span class="ayrac" id="ust-ayrac" hidden></span>
     <span id="ust-eczane" hidden></span>
@@ -31,11 +32,14 @@
   <a href="#gecmis-alani">Hasta geçmişi</a>
   <a href="#istatistik-kap" id="yan-istatistik" hidden>İstatistik</a>
   <a href="#icd_kodu">ICD-10 ara</a>
+  <a href="#asistan-kap" id="yan-asistan" hidden>Eczacı Asistanı</a>
   <a href="/hesap" class="hesap">Hesabım</a>
   <p>Bu araç karar destek amaçlıdır. SUT’a uygunluğun son kararı eczacıya aittir.</p>
 </nav>
 
 <div class="icerik">
+<!-- Yalnızca MEDULA_MOD=sahte iken görünür (arayuz.js) -->
+<p class="sentetik-uyari" id="sentetik-uyari" role="note" hidden>Bu ekrandaki veriler sentetiktir, gerçek hasta verisi değildir.</p>
 <div class="sayfa-baslik">
   <h1>Reçete analizi</h1>
   <p>Reçete ve rapor için SUT uyumluluk ön kontrolü: SGK kesintisine yol açabilecek noktaları teslimden önce görün.</p>
@@ -323,6 +327,46 @@
       5'ten az olan sayılar "&lt;5" olarak gösterilir.</p>
     <div id="istatistik-icerik" aria-live="polite"></div>
   </details>
+</section>
+
+<!-- Eczacı Asistanı: yalnızca GET /api/v1/asistan/durum "kapali" dışında dönerse görünür (arayuz.js).
+     Soru ve cevap tarayıcıda hiçbir yerde saklanmaz. -->
+<section class="kap asistan-kap" id="asistan-kap" aria-labelledby="asistan-baslik" hidden>
+  <div class="panel">
+    <h2 id="asistan-baslik">Eczacı Asistanı</h2>
+    <p class="sentetik-uyari" id="asistan-sahte-uyari" role="note" hidden>SAHTE CEVAP: Asistan sahte modda çalışıyor; yanıtlar sabit örnektir, gerçek bir değerlendirme değildir.</p>
+    <p class="ipucu">Yalnızca eczacı içindir. Tanı koymaz, ilaç adı ya da doz vermez; karar eczacıya aittir.</p>
+    <form id="asistan-formu" novalidate>
+      <div class="alan">
+        <label for="asistan-sikayet">Şikayet</label>
+        <textarea id="asistan-sikayet" maxlength="1000" required aria-describedby="asistan-ipucu" spellcheck="false"></textarea>
+        <p class="ipucu" id="asistan-ipucu">Hasta adı, TC, telefon yazmayın.</p>
+      </div>
+      <div class="asistan-secimler">
+        <div class="alan">
+          <label for="asistan-yas">Yaş grubu</label>
+          <select id="asistan-yas">
+            <option value="bilinmiyor">Bilinmiyor</option>
+            <option value="yetiskin">Yetişkin</option>
+            <option value="cocuk">Çocuk</option>
+            <option value="yasli">Yaşlı</option>
+          </select>
+        </div>
+        <div class="alan">
+          <label for="asistan-gebelik">Gebelik / emzirme</label>
+          <select id="asistan-gebelik">
+            <option value="bilinmiyor">Bilinmiyor</option>
+            <option value="hayir">Hayır</option>
+            <option value="evet">Evet</option>
+          </select>
+        </div>
+      </div>
+      <div class="eylemler">
+        <button type="submit" id="asistan-dugmesi" class="birincil">Kontrol listesi oluştur</button>
+      </div>
+    </form>
+    <div id="asistan-sonuc" aria-live="polite"></div>
+  </div>
 </section>
 </div>
 </div>

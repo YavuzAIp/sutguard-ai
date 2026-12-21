@@ -152,6 +152,10 @@ class KimlikDeposu:
         except SQLAlchemyError as hata:
             raise KimlikHatasi("Kimlik veritabanına ulaşılamadı.") from hata
 
+    def olay_kaydet(self, olay: str, user_id: Optional[int], ip: Optional[str]) -> None:
+        """Diğer modüller için audit_log kaydı: yalnızca olay adı, zaman, kullanıcı no, IP özeti."""
+        self._denetim_ayri(olay, user_id, self.ip_ozeti(ip))
+
     def _sifre_dogru(self, ozet: str, sifre: str) -> bool:
         try:
             return self._ph.verify(ozet, sifre)

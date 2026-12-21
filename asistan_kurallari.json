@@ -1,0 +1,71 @@
+{
+  "_not": "TASLAK - ECZACI TARAFINDAN DOĞRULANACAK. Bu anahtar sözcükler ve metinler tıbbi bir iddia ya da kılavuz değildir; proje sahibinin hazırladığı ilk taslaktır. Kullanıma almadan önce bir eczacı/hekim tarafından gözden geçirilmelidir. Eşleşme Türkçe karakter ve büyük/küçük harf duyarsızdır; anahtar sözcük kelime başından eşleşir (ek alabilir).",
+  "surum": "taslak-1",
+  "kirmizi_bayraklar": [
+    {
+      "kod": "GOGUS_AGRISI",
+      "anahtar_sozcukler": ["göğüs ağrı", "göğsümde ağrı", "göğsünde ağrı", "göğüste ağrı", "göğüs sıkış", "göğsüm sıkış", "göğsü sıkış", "göğüste baskı"],
+      "metin": "Göğüs ağrısı/sıkışması bildirildi: hastayı vakit kaybetmeden hekime ya da acil servise yönlendirin."
+    },
+    {
+      "kod": "NEFES_DARLIGI",
+      "anahtar_sozcukler": ["nefes darlığı", "nefes alamı", "nefesim daral", "nefesi daral", "soluk alamı", "nefes almakta zorlan", "nefes almada zorlan"],
+      "metin": "Nefes darlığı bildirildi: hastayı hekime ya da acil servise yönlendirin."
+    },
+    {
+      "kod": "BILINC_KAYBI",
+      "anahtar_sozcukler": ["bilinç kayb", "bilincini kaybet", "bayıl", "baygın", "kendinden geç"],
+      "metin": "Bilinç kaybı/bayılma bildirildi: hastayı acil değerlendirme için hekime ya da acil servise yönlendirin."
+    },
+    {
+      "kod": "FELC_KONUSMA",
+      "anahtar_sozcukler": ["felç", "inme geçir", "konuşma bozuk", "konuşamı", "dili dolaş", "ağzı kay", "yüzünde kayma", "yüz kayması", "tek taraflı güçsüzlük", "kolunda güçsüzlük", "bacağında güçsüzlük"],
+      "metin": "Felç/konuşma bozukluğu belirtisi bildirildi: hastayı derhal acil servise yönlendirin."
+    },
+    {
+      "kod": "KANLI_KUSMA_DISKI",
+      "anahtar_sozcukler": ["kanlı kus", "kan kus", "kusmukta kan", "kanlı dışkı", "dışkıda kan", "siyah dışkı", "katran gibi dışkı", "makattan kan"],
+      "metin": "Kanlı kusma/dışkı bildirildi: hastayı hekime ya da acil servise yönlendirin."
+    },
+    {
+      "kod": "SIDDETLI_KARIN_AGRISI",
+      "anahtar_sozcukler": ["şiddetli karın ağrı", "dayanılmaz karın ağrı", "çok şiddetli karın", "karnım çok ağrı", "karnı çok ağrı", "karın ağrısı çok şiddetli"],
+      "metin": "Şiddetli karın ağrısı bildirildi: hastayı hekime yönlendirin."
+    },
+    {
+      "kod": "UZUN_SUREN_YUKSEK_ATES",
+      "anahtar_sozcukler": ["3 günden fazla ateş", "üç günden fazla ateş", "3 günü aşkın ateş", "üç günü aşkın ateş", "4 gündür ateş", "dört gündür ateş", "5 gündür ateş", "beş gündür ateş", "bir haftadır ateş", "günlerdir ateş", "günlerdir yüksek ateş", "ateşi düşmüyor", "ateş düşmüyor"],
+      "metin": "Uzun süren yüksek ateş bildirildi: hastayı hekime yönlendirin."
+    },
+    {
+      "kod": "BEBEKTE_ATES",
+      "anahtar_sozcukler": ["bebekte ateş", "bebeğin ateş", "bebeğim ateş", "bebeğimin ateş", "bebeğimde ateş", "bebek ateş", "yenidoğan ateş", "yeni doğan ateş"],
+      "metin": "Bebekte ateş bildirildi: hastayı hekime yönlendirin; bu modül bebekler için öneri üretmez."
+    },
+    {
+      "kod": "KENDINE_ZARAR",
+      "anahtar_sozcukler": ["intihar", "kendimi öldür", "kendini öldür", "kendime zarar", "kendine zarar", "ölmek istiyor", "yaşamak istemiyor", "canıma kıy", "canına kıy"],
+      "metin": "Kendine zarar verme/intihar ifadesi: hastayı yalnız bırakmayın, acil yardım (112) ve hekim desteğine yönlendirin."
+    },
+    {
+      "kod": "ANI_GORME_KAYBI",
+      "anahtar_sozcukler": ["ani görme kayb", "aniden göreme", "aniden görmüyor", "birden göreme", "birden görmüyor", "gözü aniden görmüyor", "görme kaybı"],
+      "metin": "Ani görme kaybı bildirildi: hastayı derhal hekime ya da acil servise yönlendirin."
+    },
+    {
+      "kod": "SIDDETLI_ALERJI",
+      "anahtar_sozcukler": ["yüzü şiş", "yüzüm şiş", "yüzünde şişlik", "yüzde şişlik", "dudak şiş", "dudakları şiş", "dudağı şiş", "dili şiş", "dilinde şişlik", "boğaz şiş", "boğazı şiş", "boğazım şiş", "boğazda şişlik", "boğazım kapan", "boğazı kapan", "yutkunamı", "anafilaksi"],
+      "metin": "Yüz/dudak/boğaz şişmesi (şiddetli alerji olasılığı) bildirildi: hastayı derhal acil servise yönlendirin."
+    }
+  ],
+  "ozel_grup": {
+    "metin": "Çocuk, gebe ya da emziren hasta: bu modül öneri üretmez; hekime yönlendirin.",
+    "sorulacak_sorular": [
+      "Şikayet ne zamandır sürüyor?",
+      "Hastanın yaşı ve kilosu nedir (çocuksa)?",
+      "Gebelik haftası ya da emzirme durumu nedir?",
+      "Şu an kullandığı ilaçlar ve bilinen alerjileri var mı?",
+      "Daha önce bu şikayet için hekime başvurdu mu?"
+    ]
+  }
+}

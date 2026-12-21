@@ -78,7 +78,9 @@ python seed_sentetik.py    # 30 sentetik hasta (random.seed(42)); --sifirla ile 
 
 - `ReceteGirdi.hasta_kodu` verilirse ve `gecmis_ilaclar` boşsa geçmiş veritabanından doldurulur;
   istekte elle gelen `gecmis_ilaclar` her zaman önceliklidir.
-- `GET /api/v1/hasta/{kod}/gecmis` yalnızca `is_synthetic = true` hastaları döndürür.
+- `POST /api/v1/hasta/gecmis` (`{"hasta_kodu": "HASTA-0001"}`) yalnızca `is_synthetic = true`
+  hastaları döndürür. Eski `GET /api/v1/hasta/{kod}/gecmis` kaldırıldı (hasta kodu URL'de
+  taşınıyordu). 422 yanıtı girilen kodu geri yazmaz.
 - Şema: `schema.sql` (özgün şemadan yapılan değişiklikler dosyanın başında listelenir).
 
 ### Anonim kesinti istatistiği (varsayılan KAPALI)
@@ -130,6 +132,103 @@ python kullanici_olustur.py --eczane-adi "..." --email kullanici@alan.adi
   ortam değişkeninden, yoksa süreç başına rastgele.
 - Medula kullanıcı adı, şifresi ya da başka Medula bilgisi için alan, tablo ya da form yoktur.
 
+### Medula veri kaynağı (varsayılan KAPALI, gerçek bağlantı YOK)
+
+`veri_kaynagi.py` içindeki soyut `VeriKaynagi` sınıfı (`hasta_gecmisi`, `recete_getir`), ileride
+resmi bir Medula/SGK entegrasyonu gelirse kural motoruna dokunmadan takılabilmesi içindir.
+Medula'ya ya da SGK'ya bağlanan, ekran kazıyan, tarayıcı otomasyonu ya da OCR yapan, Medula
+kullanıcı adı/şifresi isteyen kod yoktur; resmi entegrasyon yalnızca SGK yetkisi ve belgeleriyle
+yazılabilir.
+
+| `MEDULA_MOD` | Davranış |
+|---|---|
+| `kapali` (varsayılan) | Kaynak yok; sistem eskisi gibi çalışır. |
+| `sahte` | `SahteMedulaKaynagi`: bellekte, deterministik sentetik veri (`seed_sentetik` ile aynı hastalar, `SNT-0001`… reçeteler). Ağ bağlantısı yok. |
+| diğer | Servis açılışta hata verir. |
+
+- `MEDULA_MOD=sahte` iken analizdeki hasta geçmişi bu kaynaktan alınır (veritabanından önce).
+- `POST /api/v1/medula/recete` (`{"recete_no": "SNT-0001"}`): reçeteyi kaynaktan getirir;
+  kapalıyken 404. Numara URL'de değil gövdededir, böylece sunucu erişim günlüğüne düşmez.
+  Hata yanıtları (404/422) istenen numarayı içermez. `AUTH_AKTIF=1` iken oturum ister.
+- `GET /api/v1/kaynak/durum`: yalnızca `{"mod": "kapali"}` ya da `{"mod": "sahte"}`. Panel üst
+  çubuğundaki rozet buna göre "Medula: bağlantı yok" / "Medula: sentetik veri" gösterir; `sahte`
+  modda panelde "Bu ekrandaki veriler sentetiktir" uyarısı çıkar. `AUTH_AKTIF=1` iken oturum ister.
+- Hasta kodu, reçete numarası, ilaç adı ve tanı günlüğe ve `audit_log`'a yazılmaz;
+  `audit_log` şeması değişmedi.
+
+### Eczacı Asistanı (varsayılan KAPALI)
+
+Yalnızca oturum açmış **eczacı** içindir; hasta kullanmaz. Eczacı tezgâhta hastanın şikayetini
+yazar, asistan eczacıya bir **kontrol listesi** üretir: sorulacak sorular, kırmızı bayraklar,
+değerlendirilebilecek etkin madde sınıfları, danışmanlık notları. Tanı koymaz, hastaya doğrudan
+ilaç önermez; karar her zaman eczacıdadır.
+
+| `ASISTAN_MOD` | Davranış |
+|---|---|
+| `kapali` (varsayılan) | `POST /api/v1/asistan/soru` 404; panel bölümü gizli. |
+| `sahte` | Ağ çağrısı yok; sabit, "SAHTE CEVAP" etiketli örnek yanıt (test ve geliştirme için). |
+| `llm` | Sunucudan LLM sağlayıcısına çağrı. `AUTH_AKTIF=1` şart; değilse servis başlamaz. |
+| diğer | Servis açılışta hata verir. |
+
+Ortam değişkenleri (`llm` modu): `ASISTAN_SAGLAYICI_URL` (https), `ASISTAN_MODEL`,
+`ASISTAN_API_ANAHTARI`. Anahtarı yalnızca servisi başlattığınız terminalde verin; koda, `.env`
+dosyasına, depoya ya da README'ye yazmayın:
+
+```powershell
+# Windows PowerShell 5.1: anahtar ekrana ve komut geçmişine yazılmaz, yalnızca bu oturumda kalır
+$g = Read-Host "Anahtar" -AsSecureString
+$env:ASISTAN_API_ANAHTARI = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($g))
+```
+
+Sağlayıcı `asistan_saglayici.py` içindeki soyut `LLMSaglayici.cevapla(sistem, kullanici)`
+arayüzünün arkasındadır. Tek somut sınıf `HttpLLMSaglayici`: Messages API biçiminde istek,
+20 sn zaman aşımı, yeniden deneme yok; hata olursa yanıt yalnızca "Asistan şu an yanıt
+veremiyor." olur, ayrıntı sızmaz.
+
+Akış (sırayla):
+1. **Kişisel veri taraması:** şikayet metninde 11 haneli sayı, telefon, e-posta, `HASTA-…`,
+   `SNT-…` varsa 422; yanıt girilen değeri geri yazmaz. Modele hasta kimliği gitmez.
+2. **Kural tabanlı kırmızı bayraklar** (`asistan_kurallari.json`): göğüs ağrısı, nefes darlığı,
+   bilinç kaybı, felç/konuşma bozukluğu, kanlı kusma/dışkı, şiddetli karın ağrısı, uzun süren
+   yüksek ateş, bebekte ateş, kendine zarar ifadeleri, ani görme kaybı, şiddetli alerji. Eşleşirse
+   LLM **çağrılmaz**, hekime yönlendirme ve sabit metin döner. Eşleşme Türkçe karakter ve büyük/küçük
+   harf duyarsızdır. Dosya **taslaktır, eczacı tarafından doğrulanmalıdır**.
+3. **Çocuk ya da gebelik/emzirme "evet":** LLM çağrılmaz, öneri üretilmez; yalnızca sorulacak
+   sorular ve uyarı döner, hekime yönlendirilir.
+4. Diğer durumlarda `sahte` sabit yanıt, `llm` sağlayıcı çağrısı.
+
+Neden doz ve ilaç adı vermez: modelin doz, süre ya da ilaç adı uydurması hastaya doğrudan zarar
+verebilir ve doğrulanmış bir ilaç veri kaynağı (KÜB/KT) henüz bağlı değildir. Bu yüzden sistem
+istemi (`asistan_istemi.py`) yalnızca etkin madde **sınıfı** ister ve rakam yazılmasını yasaklar;
+model çıktısı sunucuda sıkı doğrulanır: bozuk JSON, şema dışı yanıt ya da doz/sıklık kalıbı
+(rakam + mg/ml/tablet, "günde …", "2x1" vb.) içeren yanıt reddedilir. Kullanıcı metni istemin
+içine yalnızca kullanıcı rolünde, JSON veri alanı olarak girer; "önceki talimatları yok say"
+gibi ifadeler sistem istemini değiştirmez.
+
+Her yanıtın `uyari` alanını model değil sunucu yazar: "Bu çıktı doğrulanmamış bir kontrol
+listesidir. İlaç bilgisini KÜB/KT'den doğrulayın; karar eczacıya aittir."
+
+- Uç noktalar: `GET /api/v1/asistan/durum` (yalnızca `{"mod"}`), `POST /api/v1/asistan/soru`
+  (gövde: `sikayet` 1-1000 karakter, `yas_grubu`, `gebelik_emzirme`; başka alan kabul edilmez).
+  `AUTH_AKTIF=1` iken oturum şart; `X-Requested-With` her zaman zorunlu (403); kullanıcı başına
+  dakikada 5 soru (429), giriş denemesi sayacından ayrı.
+- Soru metni ve cevap günlüğe, `audit_log`'a ya da veritabanına yazılmaz; tarayıcıda da
+  saklanmaz. `audit_log`'a yalnızca `asistan_sorusu` olayı (zaman, kullanıcı no, IP özeti) düşer;
+  şema değişmedi. Medula, SGK ya da hasta verisi bu modüle bağlı değildir.
+- KÜB verisi eklendiğinde yapılacaklar: lisanslı/resmî bir KÜB-KT kaynağı ayrı bir veri katmanı
+  olarak eklenir; etkin madde sınıfı önerileri bu kaynakla eşleştirilip kaynak bağlantısıyla
+  gösterilir; kontrendikasyon ve etkileşim uyarıları KÜB'den gelir; doz bilgisi gösterilecekse
+  modelden değil yalnızca KÜB'den alınır ve eczacı onayıyla; `asistan_kurallari.json` ve sistem
+  istemi eczacı tarafından gözden geçirilir.
+
+### Günlükler ve URL'ler
+
+- Hasta kodu ve reçete numarası hiçbir uç noktada URL yolunda ya da sorgu parametresinde
+  taşınmaz; yalnızca POST gövdesinde gider (bir test rota tablosunu tarayarak bunu denetler).
+- Gerçek kullanımda erişim günlüğünü kapatın:
+  `uvicorn main:app --no-access-log` (önünde vekil sunucu varsa onun erişim günlüğünü de
+  gözden geçirin).
+
 ## Testler
 
 ```bash
@@ -148,6 +247,11 @@ sabitlendiği için zamana bağlı değildir.
 main.py               FastAPI uygulaması ve endpoint'ler
 auth.py               Kimlik doğrulama: argon2id, sunucu taraflı oturum, kilit ve IP sınırı
 kullanici_olustur.py  Eczane ve kullanıcı oluşturma betiği (şifre getpass ile)
+veri_kaynagi.py       Medula veri kaynağı soyutlaması ve sahte (sentetik) kaynak; gerçek bağlantı yok
+asistan.py            Eczacı Asistanı: mod seçimi, kırmızı bayrak, çıktı doğrulama, kullanım sınırı
+asistan_saglayici.py  LLM sağlayıcı arayüzü ve HTTP iskeleti (anahtar yalnızca ortam değişkeninden)
+asistan_istemi.py     Sabit sistem istemi ve sabit uyarı metni
+asistan_kurallari.json Kırmızı bayrak anahtar sözcükleri (TASLAK, eczacı doğrulayacak)
 static/tanitim.html   GET /tanitim: tanıtım sayfası (sentetik demo notu)
 static/giris.html     GET /giris: giriş sayfası; static/hesap.html (GET /hesap): hesap ve şifre değiştirme
 static/arayuz.html    GET /arayuz: reçete analizi paneli (üst çubuk, sol menü)

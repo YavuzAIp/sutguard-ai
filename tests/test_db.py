@@ -197,8 +197,18 @@ def test_hasta_kodu_takma_kod_bicimi_zorunlu(kod):
 
 
 # ------------------------------------------------------------------------ API
+# DEĞİŞİKLİK GEREKÇESİ: Eski GET /api/v1/hasta/{kod}/gecmis kaldırıldı; hasta kodu URL'de
+# taşındığı için sunucu erişim günlüğüne (istek satırı) düşüyordu. Aşağıdaki testler aynı
+# beklentileri (durum kodu ve yanıt gövdesi) yeni POST /api/v1/hasta/gecmis üzerinden sınar.
+HASTA_GECMIS_URL = "/api/v1/hasta/gecmis"
+
+
+def hasta_gecmis(c, kod):
+    return c.post(HASTA_GECMIS_URL, json={"hasta_kodu": kod}, headers={"X-Requested-With": "test"})
+
+
 def test_api_hasta_gecmisi(db_client):
-    yanit = db_client.get("/api/v1/hasta/hasta-0001/gecmis")
+    yanit = hasta_gecmis(db_client, "hasta-0001")
     assert yanit.status_code == 200
     assert yanit.json() == {
         "hasta_kodu": "HASTA-0001",
@@ -208,18 +218,26 @@ def test_api_hasta_gecmisi(db_client):
 
 @pytest.mark.parametrize("kod", ["HASTA-0099", "HASTA-1234"])
 def test_api_sentetik_olmayan_ve_bilinmeyen_404(db_client, kod):
-    yanit = db_client.get(f"/api/v1/hasta/{kod}/gecmis")
+    yanit = hasta_gecmis(db_client, kod)
     assert yanit.status_code == 404
     # İki durum ayırt edilemez: gerçek-hasta kaydının varlığı da sızdırılmaz
     assert yanit.json() == {"detail": "Sentetik hasta kaydı bulunamadı."}
 
 
 def test_api_hasta_kodu_bicimi_422(db_client):
-    assert db_client.get("/api/v1/hasta/12345678901/gecmis").status_code == 422
+    yanit = hasta_gecmis(db_client, "12345678901")
+    assert yanit.status_code == 422
+    # Yeni: 422 yanıtı girilen değeri geri yazmaz (TC benzeri değer yanıtta görünmez)
+    assert "12345678901" not in yanit.text
+
+
+def test_api_eski_get_yolu_kaldirildi(db_client):
+    # Hasta kodu artık hiçbir yolda URL'de taşınmaz
+    assert db_client.get("/api/v1/hasta/HASTA-0001/gecmis").status_code in (404, 405)
 
 
 def test_api_veritabani_yokken_503(dbsiz_client):
-    yanit = dbsiz_client.get("/api/v1/hasta/HASTA-0001/gecmis")
+    yanit = hasta_gecmis(dbsiz_client, "HASTA-0001")
     assert yanit.status_code == 503
     assert "DATABASE_URL" in yanit.json()["detail"]
 
@@ -227,7 +245,7 @@ def test_api_veritabani_yokken_503(dbsiz_client):
 def test_api_veritabani_hatasi_503(db_client, engine):
     with engine.begin() as b:
         b.execute(text("DROP TABLE prescriptions"))
-    yanit = db_client.get("/api/v1/hasta/HASTA-0001/gecmis")
+    yanit = hasta_gecmis(db_client, "HASTA-0001")
     assert yanit.status_code == 503
     assert yanit.json() == {"detail": "Veritabanına ulaşılamadı."}
 

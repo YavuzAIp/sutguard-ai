@@ -5,7 +5,8 @@
   // Gizlilik: bu betik hiçbir veriyi tarayıcı depolamasına, çereze veya konsola yazmaz.
   var API_ANALIZ = "/api/v1/recete-analiz";
   var API_ICD = "/api/v1/icd/";
-  var API_HASTA = "/api/v1/hasta/";
+  // Hasta kodu URL'de değil POST gövdesinde gider (sunucu erişim günlüğüne düşmesin)
+  var API_HASTA = "/api/v1/hasta/gecmis";
   var ZAMAN_ASIMI_MS = 30000;
 
   var ALAN_ADLARI = {
@@ -530,7 +531,11 @@
     var istekNo = ++hastaIstekNo;
     if (kod === "") { veritabaniSatirlariniKaldir(); hastaBilgiYaz("", ""); return; }
     hastaBilgiYaz("bekliyor", "Hasta geçmişi sorgulanıyor…");
-    zamanAsimliFetch(API_HASTA + encodeURIComponent(kod) + "/gecmis", { headers: { "Accept": "application/json" } })
+    zamanAsimliFetch(API_HASTA, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Requested-With": "fetch" },
+      body: JSON.stringify({ hasta_kodu: kod })
+    })
       .then(function (yanit) {
         return yanit.json().catch(function () { return null; }).then(function (govde) {
           if (istekNo !== hastaIstekNo) return;
@@ -709,6 +714,98 @@
       headers: { "Accept": "application/json", "X-Requested-With": "fetch" }
     }).then(function () { window.location.href = "/giris"; })
       .catch(function (hata) { var m = agHatasiMesaji(hata); mesajGoster(m[0], m[1]); });
+  });
+
+  // ------------------------------------------------- Veri kaynağı rozeti
+  // GET /api/v1/kaynak/durum yalnızca modu döner. Yanıt alınamazsa rozet varsayılan metinde kalır.
+  var KAYNAK_ROZETI = { kapali: "Medula: bağlantı yok", sahte: "Medula: sentetik veri" };
+  zamanAsimliFetch("/api/v1/kaynak/durum", { headers: { "Accept": "application/json" } })
+    .then(function (yanit) {
+      if (!yanit.ok) return;
+      return yanit.json().then(function (govde) {
+        var metin = govde && KAYNAK_ROZETI[govde.mod];
+        if (!metin) return;
+        document.getElementById("kaynak-rozet").textContent = metin;
+        document.getElementById("sentetik-uyari").hidden = govde.mod !== "sahte";
+      });
+    }).catch(function () { /* rozet varsayılan metinde kalır */ });
+
+  // ------------------------------------------------------- Eczacı Asistanı
+  // Bölüm yalnızca GET /api/v1/asistan/durum "kapali" dışında dönerse görünür. Soru ve cevap
+  // tarayıcıda hiçbir yerde saklanmaz; tüm metinler textContent ile yazılır.
+  var asistanKap = document.getElementById("asistan-kap");
+  var asistanFormu = document.getElementById("asistan-formu");
+  var asistanSonuc = document.getElementById("asistan-sonuc");
+  var asistanDugmesi = document.getElementById("asistan-dugmesi");
+
+  zamanAsimliFetch("/api/v1/asistan/durum", { headers: { "Accept": "application/json" } })
+    .then(function (yanit) {
+      if (!yanit.ok) return;
+      return yanit.json().then(function (govde) {
+        if (!govde || (govde.mod !== "sahte" && govde.mod !== "llm")) return;
+        asistanKap.hidden = false;
+        document.getElementById("yan-asistan").hidden = false;
+        document.getElementById("asistan-sahte-uyari").hidden = govde.mod !== "sahte";
+      });
+    }).catch(function () { /* asistan bölümü gizli kalır */ });
+
+  function asistanMesaj(metin) {
+    temizle(asistanSonuc);
+    var k = el("div", "mesaj-kutu");
+    k.setAttribute("role", "alert");
+    k.appendChild(el("strong", null, metin));
+    asistanSonuc.appendChild(k);
+  }
+
+  function asistanKarti(baslik, maddeler, sinif) {
+    if (!maddeler || !maddeler.length) return null;
+    var kart = el("section", "asistan-kart" + (sinif ? " " + sinif : ""));
+    kart.appendChild(el("h3", null, baslik));
+    var ul = el("ul");
+    maddeler.forEach(function (m) { ul.appendChild(el("li", null, m)); });
+    kart.appendChild(ul);
+    return kart;
+  }
+
+  function asistanCiz(v) {
+    temizle(asistanSonuc);
+    if (v.hekime_yonlendir) asistanSonuc.appendChild(el("p", "asistan-hekim", "⚠ Hekime yönlendirin."));
+    [
+      asistanKarti("Kırmızı bayraklar", v.kirmizi_bayraklar, "kirmizi"),
+      asistanKarti("Hastaya sorulacak sorular", v.sorulacak_sorular),
+      asistanKarti("Değerlendirilebilecek etkin madde sınıfları", v.secenek_siniflari),
+      asistanKarti("Danışmanlık notları", v.danismanlik_notlari)
+    ].forEach(function (k) { if (k) asistanSonuc.appendChild(k); });
+    asistanSonuc.appendChild(el("p", "asistan-uyari", v.uyari));
+  }
+
+  asistanFormu.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (asistanDugmesi.disabled) return;
+    asistanDugmesi.disabled = true;
+    zamanAsimliFetch("/api/v1/asistan/soru", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Requested-With": "fetch" },
+      body: JSON.stringify({
+        sikayet: document.getElementById("asistan-sikayet").value,
+        yas_grubu: document.getElementById("asistan-yas").value,
+        gebelik_emzirme: document.getElementById("asistan-gebelik").value
+      })
+    }).then(function (yanit) {
+      return yanit.json().catch(function () { return null; }).then(function (govde) {
+        if (yanit.ok && govde) { asistanCiz(govde); return; }
+        if (yanit.status === 422 && govde && Array.isArray(govde.detail) && govde.detail.length) {
+          // Sunucu mesajı girilen değeri içermez
+          asistanMesaj(String(govde.detail[0].msg || "Form hatalı.").replace(/^Value error, /, ""));
+          return;
+        }
+        asistanMesaj(govde && typeof govde.detail === "string" ? govde.detail : "Asistan şu an yanıt veremiyor.");
+      });
+    }).catch(function (hata) {
+      asistanMesaj(agHatasiMesaji(hata)[0]);
+    }).finally(function () {
+      asistanDugmesi.disabled = false;
+    });
   });
 
   gecmisDurumunuGuncelle();
