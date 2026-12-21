@@ -18,6 +18,10 @@ env/
 *.sqlite3
 .env
 .env.*
+*.env
+
+# Günlük dosyaları
+*.log
 
 # Editör ve işletim sistemi
 .vscode/

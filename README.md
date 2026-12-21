@@ -44,7 +44,8 @@ açılışta hata verir.
 ## Çalıştırma
 
 ```bash
-uvicorn main:app --reload
+uvicorn main:app --reload                    # geliştirme
+uvicorn main:app --no-access-log --no-proxy-headers --no-server-header   # gerçek kullanım (bkz. "Gerçek kullanım kontrol listesi")
 ```
 
 Varsayılan adres `127.0.0.1:8000` üzerinde:
@@ -225,9 +226,80 @@ listesidir. İlaç bilgisini KÜB/KT'den doğrulayın; karar eczacıya aittir."
 
 - Hasta kodu ve reçete numarası hiçbir uç noktada URL yolunda ya da sorgu parametresinde
   taşınmaz; yalnızca POST gövdesinde gider (bir test rota tablosunu tarayarak bunu denetler).
-- Gerçek kullanımda erişim günlüğünü kapatın:
-  `uvicorn main:app --no-access-log` (önünde vekil sunucu varsa onun erişim günlüğünü de
-  gözden geçirin).
+- Gerçek kullanımda erişim günlüğünü kapatın: `--no-access-log` (aşağıdaki kontrol listesine
+  bakın). Önünde vekil sunucu varsa onun erişim günlüğünü de kapatın.
+
+## Gerçek kullanım kontrol listesi
+
+> Bu liste teknik bir hatırlatmadır; **hukuki veya KVKK danışmanlığı değildir.** Kişisel sağlık
+> verisi işlemeden önce bir hukuk/KVKK uzmanına danışın. Bu sürüm yalnızca sentetik veriyle
+> denenmiştir.
+
+**1. `ORTAM=uretim` ayarları.** `ORTAM` yalnızca `gelistirme` (varsayılan) ya da `uretim`
+olabilir; başka değerde servis başlamaz. `ORTAM=uretim` iken aşağıdakilerden biri eksikse servis
+başlamaz ve hata mesajı eksik ayarın adını söyler (değerini yazmaz):
+
+| Ayar | Gereken |
+|---|---|
+| `AUTH_AKTIF` | `1` |
+| `COOKIE_SECURE` | `0` olamaz (varsayılan `1`) |
+| `IP_HASH_ANAHTARI` | en az 32 karakter, rastgele (ör. `python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
+| `DATABASE_URL` | tanımlı |
+| `ASISTAN_MOD=llm` ise | `AUTH_AKTIF=1` (zaten zorunlu) |
+| `MEDULA_MOD`, `ASISTAN_MOD` | `sahte` olamaz (sentetik/örnek veri gerçek kullanımda kapalı) |
+
+`AUTH_AKTIF=1` ya da `ORTAM=uretim` iken `/docs`, `/redoc` ve `/openapi.json` 404 döner. Bütün
+değerleri servisi başlatan terminalde ya da hizmet yöneticisinin gizli ayarlarında verin; depoya
+yazmayın.
+
+**2. HTTPS zorunludur.** Oturum çerezi `Secure` bayraklıdır, HTTP üzerinden gönderilmez.
+`COOKIE_SECURE=1` iken her yanıta `Strict-Transport-Security: max-age=31536000; includeSubDomains`
+eklenir; tarayıcı bir yıl boyunca bu alan adına (alt alan adları dahil) yalnızca HTTPS ile
+bağlanır. Alt alan adlarınızın hepsi HTTPS değilse önce bunu düzeltin.
+
+**3. Vekil sunucu (Caddy örneği).** Uygulama yalnızca `127.0.0.1`'de dinler; dışarıya Caddy
+açılır ve sertifikayı kendisi alır:
+
+```caddyfile
+sutguard.ornek-alan-adi.tr {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+```bash
+# İstemci IP'sini (IP özeti ve deneme sınırları için) yalnızca bu vekilden gelen
+# X-Forwarded-For'dan oku; başka kaynaktan gelen başlık yok sayılır.
+export ORTAM=uretim TRUSTED_PROXY_IPS=127.0.0.1
+uvicorn main:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers --no-server-header
+```
+
+- `TRUSTED_PROXY_IPS` boşken (varsayılan) `X-Forwarded-For` hiç okunmaz. Doluysa ve istek bu
+  listedeki bir adresten geliyorsa başlık sağdan sola okunur, ilk güvenilmeyen adres istemci
+  sayılır; istemcinin kendi uydurduğu soldaki adresler atlanır. Bozuk biçimli değerde doğrudan
+  bağlantı adresi kullanılır.
+- `--no-proxy-headers`: uvicorn'un kendi `X-Forwarded-For` işlemesi kapatılır, tek kural yukarıdaki
+  olur.
+- `--no-server-header`: yanıtlardaki `server: uvicorn` başlığı gönderilmez (sunucu yazılımı
+  dışarıya söylenmez).
+- Uygulama portunu (8000) güvenlik duvarıyla dışarıya kapatın.
+
+**4. Günlükleme.** `--no-access-log` ile uvicorn erişim günlüğü tutmaz: IP, yol ve tarayıcı
+bilgisi yazılmaz. Caddy de `log` yönergesi eklenmedikçe erişim günlüğü yazmaz; eklemeyin. Bir
+saldırıyı incelemek için geçici olarak açmanız gerekirse süresini ve nedenini kaydedin, işiniz
+bitince kapatıp günlükleri silin. Uygulamanın kendi günlüğü yalnızca açılış/hata iletileri içerir;
+`audit_log` tablosu olay adı, zaman, kullanıcı no ve IP'nin anahtarlı özetini (HMAC) tutar.
+
+**5. Yedekleme.** PostgreSQL'i düzenli yedekleyin (ör. günlük `pg_dump -Fc`), yedeği şifreleyip
+sunucudan ayrı bir yerde saklayın, saklama süresini belirleyin ve geri yüklemeyi düzenli deneyin.
+Yedekte şifre özetleri, oturum özetleri ve `audit_log` bulunur; yedeklere erişimi kısıtlayın.
+`IP_HASH_ANAHTARI`'nı ayrıca güvenli yerde saklayın (değişirse eski IP özetleri eşleşmez).
+
+**6. Saklanmayan veriler.**
+- Düz şifre, oturum belirtecinin kendisi (yalnızca SHA-256 özeti) ve düz IP adresi.
+- Eczacı Asistanı'nın soru metni ve cevabı (günlükte, veritabanında, tarayıcıda yok).
+- İstatistik açıksa rapor metni, hasta kodu, ilaç adı, branş, doz, lab değerleri, tam ICD kodu.
+- Medula kullanıcı adı/şifresi için alan yok; Medula/SGK bağlantısı yok.
+- Hasta kodu ve reçete numarası URL'de taşınmaz.
 
 ## Testler
 
@@ -248,6 +320,7 @@ main.py               FastAPI uygulaması ve endpoint'ler
 auth.py               Kimlik doğrulama: argon2id, sunucu taraflı oturum, kilit ve IP sınırı
 kullanici_olustur.py  Eczane ve kullanıcı oluşturma betiği (şifre getpass ile)
 veri_kaynagi.py       Medula veri kaynağı soyutlaması ve sahte (sentetik) kaynak; gerçek bağlantı yok
+uretim.py             ORTAM=uretim açılış kontrolleri ve vekil sunucu arkasında istemci IP'si
 asistan.py            Eczacı Asistanı: mod seçimi, kırmızı bayrak, çıktı doğrulama, kullanım sınırı
 asistan_saglayici.py  LLM sağlayıcı arayüzü ve HTTP iskeleti (anahtar yalnızca ortam değişkeninden)
 asistan_istemi.py     Sabit sistem istemi ve sabit uyarı metni

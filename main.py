@@ -68,6 +68,7 @@ from asistan import (
     KullanimSiniriHatasi,
     asistan_ortamdan,
 )
+from uretim import ORTAM_URETIM, acilis_kontrolu, guvenilen_vekiller, istemci_ip
 from veri_kaynagi import (
     MOD_KAPALI,
     KayitBulunamadi,
@@ -97,8 +98,12 @@ ASISTAN_ONEKI = "/api/v1/asistan/"
 KORUMALI_SAYFALAR = frozenset({"/arayuz", "/hesap"})
 GUVENLI_YONTEMLER = frozenset({"GET", "HEAD", "OPTIONS"})
 CSRF_BASLIGI = "x-requested-with"
-# Swagger/ReDoc arayüzü CDN'den yüklenir; sıkı CSP onları bozar (diğer başlıklar yine eklenir)
+# Swagger/ReDoc arayüzü CDN'den yüklenir; sıkı CSP onları bozar (diğer başlıklar yine eklenir).
+# Bu istisna yalnızca dokümantasyon açıkken (geliştirme + auth kapalı) geçerlidir.
 CSP_DISI = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})
+# AUTH_AKTIF=1 ya da ORTAM=uretim iken bu yollar 404 döner
+DOKUMANTASYON_YOLLARI = CSP_DISI | {"/openapi.json"}
+HSTS = "max-age=31536000; includeSubDomains"
 
 
 # Satır içi betik/stil kalmadığı için özet (hash) ya da 'unsafe-inline' yok. arayuz.html'deki
@@ -159,8 +164,23 @@ def _kimlik_deposu() -> Optional[KimlikDeposu]:
     return app.dependency_overrides.get(get_kimlik_deposu, get_kimlik_deposu)()
 
 
+@lru_cache(maxsize=1)
+def get_ortam() -> str:
+    """ORTAM (gelistirme/uretim). uretim'de zorunlu ayarlar eksikse açılış hatası."""
+    return acilis_kontrolu()
+
+
+@lru_cache(maxsize=1)
+def get_guvenilen_vekiller():
+    """TRUSTED_PROXY_IPS (varsayılan boş: X-Forwarded-For yok sayılır)."""
+    return guvenilen_vekiller()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Önce ORTAM ve üretim kontrolleri; sonra vekil listesi (geçersizse açılış hatası).
+    get_ortam()
+    get_guvenilen_vekiller()
     # Dosyalar açılışta yüklensin: CSV/JSON eksikse servis ilk istekte değil başlarken hata versin.
     app.dependency_overrides.get(get_motor, get_motor)()
     # AUTH_AKTIF=1 ve DATABASE_URL yoksa burada anlaşılır bir hatayla başlamaz.
@@ -195,19 +215,30 @@ def _korumali_mi(yol: str) -> bool:
 
 
 def _ip(request: Request) -> Optional[str]:
-    # Vekil sunucu arkasında X-Forwarded-For'a güvenilmez (istemci sahteleyebilir).
-    return request.client.host if request.client else None
+    """İstemci IP'si: IP özeti (audit) ve kullanım sınırlayıcıları bunu kullanır.
+    X-Forwarded-For yalnızca doğrudan bağlantı TRUSTED_PROXY_IPS içindeyse okunur."""
+    dogrudan = request.client.host if request.client else None
+    return istemci_ip(dogrudan, request.headers.getlist("x-forwarded-for"), get_guvenilen_vekiller())
+
+
+def _dokumantasyon_acik(depo: Optional[KimlikDeposu]) -> bool:
+    """/docs, /redoc, /openapi.json yalnızca geliştirmede ve auth kapalıyken açıktır."""
+    return depo is None and get_ortam() != ORTAM_URETIM
 
 
 @app.middleware("http")
 async def guvenlik_katmani(request: Request, call_next):
     yol = request.url.path
+    dokumantasyon_acik = False
     try:
         depo = _kimlik_deposu()
+        dokumantasyon_acik = _dokumantasyon_acik(depo)
+        if yol in DOKUMANTASYON_YOLLARI and not dokumantasyon_acik:
+            yanit = JSONResponse(status_code=404, content={"detail": "Not Found"})
         # CSRF: durum değiştiren isteklerde özel başlık zorunlu. Auth uç noktalarında her zaman,
         # diğer uç noktalarda AUTH_AKTIF=1 iken (AUTH_AKTIF=0'da eski istemciler bozulmasın).
         # Asistan uç noktası yeni olduğu için onda da her zaman zorunlu.
-        if (request.method not in GUVENLI_YONTEMLER
+        elif (request.method not in GUVENLI_YONTEMLER
                 and (yol.startswith((AUTH_ONEKI, ASISTAN_ONEKI)) or depo is not None)
                 and not request.headers.get(CSRF_BASLIGI)):
             yanit = JSONResponse(status_code=403,
@@ -226,10 +257,14 @@ async def guvenlik_katmani(request: Request, call_next):
             yanit = await call_next(request)
     except KimlikHatasi:
         yanit = JSONResponse(status_code=503, content={"detail": "Kimlik doğrulama servisine ulaşılamadı."})
-    if yol not in CSP_DISI:
+    # CSP istisnası yalnızca dokümantasyon sayfaları gerçekten açıkken (kapalıyken 404'e de CSP)
+    if not (dokumantasyon_acik and yol in CSP_DISI):
         yanit.headers["Content-Security-Policy"] = CSP
     for ad, deger in GUVENLIK_BASLIKLARI.items():
         yanit.headers[ad] = deger
+    if cerez_guvenli_mi():
+        # HTTPS üzerinden çalışılıyor varsayımı (COOKIE_SECURE=1); tarayıcı HTTP'de bu başlığı yok sayar
+        yanit.headers["Strict-Transport-Security"] = HSTS
     return yanit
 
 
