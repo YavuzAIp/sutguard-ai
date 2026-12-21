@@ -13,6 +13,18 @@ from tests.conftest import GERCEK_KURAL_YOLU, SABIT_BUGUN
 TARIHLER = dict(recete_tarihi=SABIT_BUGUN, teslim_tarihi=SABIT_BUGUN)
 
 
+@pytest.fixture
+def motor(lab_motor):
+    """
+    Bu dosyada motor = lab_motor (HbA1c/CRP lab testleri aktif).
+    Beklenti değişti: gerçek sut_rules.json'da HbA1c ve CRP artık 'aktif: false' (eczacı:
+    uygulamada kontrol edilmiyor). Buradaki testler eşik, tahlil geçerliliği ve referans tarihi
+    MEKANİZMASINI sınadığı için aktif tanımlı kopyayla çalışır; gerçek dosyadaki pasif davranış
+    tests/test_lab_aktif.py'de sınanır.
+    """
+    return lab_motor
+
+
 # ------------------------------------------------------------------ Yardımcılar
 def metformin_girdi(**degisiklikler) -> ReceteGirdi:
     """Tüm kurallardan geçen temel Grup A (Metformin) reçetesi."""

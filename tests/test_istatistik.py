@@ -339,7 +339,8 @@ def test_api_ozet_veritabani_hatasi_503(acik_client, ist_engine):
 
 # ------------------------------------------------------------------ Arayüz
 def test_arayuz_istatistik_bolumu_varsayilan_gizli(acik_client):
-    sayfa = acik_client.get("/arayuz").text
+    # Beklenti değişti: arayüz betiği satır içinden /js/arayuz.js'e taşındı (CSP); uç nokta adresi orada.
+    sayfa = acik_client.get("/arayuz").text + acik_client.get("/js/arayuz.js").text
     assert 'id="istatistik-kap"' in sayfa
     assert '<section class="kap istatistik-kap" id="istatistik-kap" aria-label="Anonim istatistik" hidden>' in sayfa
     assert "<details" in sayfa and "/api/v1/istatistik/ozet" in sayfa

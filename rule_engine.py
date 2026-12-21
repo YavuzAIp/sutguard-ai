@@ -102,6 +102,7 @@ _YONTEM_ADI = {"A": "reçete günü sayılmadan", "B": "reçete günü dahil"}
 TUM_HEKIMLER = "TUM_HEKIMLER"
 # sut_rules.json required_lab_tests[].ihlal_durumu için izinli değerler
 _IHLAL_DURUMLARI = frozenset({"KESINTI_RISKI", "UYARI"})
+# required_lab_tests[].aktif: false ise test hiç değerlendirilmez (varsayılan true).
 # required_lab_tests[].deger_zorunlu: false ise değer raporda yokken kart üretilmez
 # (ne uyarı ne kontrol kapsamı); değer varsa eşik ve geçerlilik kontrolleri yine çalışır.
 # İlaç bazlı kontroller: (ilac_kurallari.json alanı, kontrol kapsamı mesajındaki adı)
@@ -144,6 +145,8 @@ def _kontrol_kmy(
     Bilinmeyen (None) yaş, kırık, sekonder osteoporoz ve raporda kalça kırığı için olası değerler
     denenir: hepsinde aynı sonuç çıkıyorsa o sonuç, ayrışıyorsa ya da T skoru gerekip yoksa UYARI.
     Sekonder osteoporoz ve kalça kırığı "Belirtilmedi" ise "yok" değil bilinmiyor sayılır.
+    Çıkarım (kalça kırığı patolojik kırığın bir türü, doğrulanacak): kırık Yok -> kalça Yok;
+    kalça Var -> kırık Var. Kırık Yok + kalça Var çelişkidir: KMY_SARTI UYARI.
     """
     ad = "KMY Şartı"
     yas, kirik = girdi.hasta_yasi, girdi.patolojik_kirik
@@ -154,11 +157,31 @@ def _kontrol_kmy(
     else:
         t, t_kaynak = degerler.get("T skoru"), "rapor metninden"
 
+    if kirik is False and kalca is True:
+        return [_sonuc("KMY_SARTI", ad, "UYARI",
+                       f"{kod}: KMY şartı kontrol edilemedi: bilgiler çelişiyor: patolojik kırık Yok "
+                       f"ama kalça kırığı Var (kalça kırığı patolojik kırığın bir türü; doğrulanacak) "
+                       f"({SUT_4217_NOTU}).",
+                       "Patolojik kırık ve kalça kırığı bilgilerini rapordan kontrol edin."),
+                _kmy_tarihi(girdi, kmy, kod)]
+
+    cikarimlar = []
+    if kirik is False and kalca is None:
+        kalca = False
+        cikarimlar.append("kalça kırığı, patolojik kırık Yok olduğu için Yok sayıldı")
+    if kalca is True and kirik is None:
+        kirik = True
+        cikarimlar.append("patolojik kırık, kalça kırığı Var olduğu için Var sayıldı")
+    cikarim_notu = (f" Çıkarım: {'; '.join(cikarimlar)} (kalça kırığı patolojik kırığın bir türü; "
+                    "doğrulanacak)." if cikarimlar else "")
+
+    def kart(durum: str, mesaj: str, aksiyon: Optional[str] = None) -> SutKuralSonuc:
+        return _sonuc("KMY_SARTI", ad, durum, mesaj + cikarim_notu, aksiyon)
+
     if kalca is True or (yas is not None and yas >= muaf_yas):
         neden = ("raporda patolojik kalça kırığı var" if kalca is True
                  else f"hasta {yas} yaşında ({muaf_yas} ve üzeri)")
-        return [_sonuc("KMY_SARTI", ad, "UYGUN",
-                       f"{kod}: KMY şartı aranmaz, {neden} ({SUT_4217_NOTU}).")]
+        return [kart("UYGUN", f"{kod}: KMY şartı aranmaz, {neden} ({SUT_4217_NOTU}).")]
 
     def esik(y: int, k: bool, s: bool) -> Tuple[float, str]:
         """Bu yaş/kırık/sekonder durumunda geçerli en gevşek T eşiği ve nedeni."""
@@ -185,6 +208,8 @@ def _kontrol_kmy(
         for k in secenekler(kirik, [True, False]):
             for s in secenekler(sekonder, [True, False]):
                 for c in secenekler(kalca, [True, False]):
+                    if c and not k:
+                        continue  # kalça kırığı varken patolojik kırık yok olamaz
                     if c or y >= muaf_yas:
                         durumlar[(y, k, s, c)] = "UYGUN"  # KMY aranmaz
                         continue
@@ -213,21 +238,24 @@ def _kontrol_kmy(
         e = min(esikler, key=lambda a: a[0])
         sart = (f"gereken ≤ {e[0]:g} ({e[1]})" if not eksik
                 else f"eksik bilgiye ({', '.join(eksik)}) rağmen olası her durumda sağlanıyor")
-        kmy_sonuc = _sonuc("KMY_SARTI", ad, "UYGUN", f"{kod}: {t_metni}; {sart} ({SUT_4217_NOTU}).")
+        kmy_sonuc = kart("UYGUN", f"{kod}: {t_metni}; {sart} ({SUT_4217_NOTU}).")
     elif sonuc_kumesi == {"KESINTI_RISKI"}:
         e = max(esikler, key=lambda a: a[0])
-        kmy_sonuc = _sonuc("KMY_SARTI", ad, "KESINTI_RISKI",
-                           f"{kod}: {t_metni}; gereken ≤ {e[0]:g} ({e[1]}): KMY şartı sağlanmıyor "
-                           f"({SUT_4217_NOTU}).",
-                           "Rapordaki KMY sonucunu ve endikasyonu hekimle görüşün.")
+        kmy_sonuc = kart("KESINTI_RISKI",
+                         f"{kod}: {t_metni}; gereken ≤ {e[0]:g} ({e[1]}): KMY şartı sağlanmıyor "
+                         f"({SUT_4217_NOTU}).",
+                         "Rapordaki KMY sonucunu ve endikasyonu hekimle görüşün.")
     else:
-        kmy_sonuc = _sonuc("KMY_SARTI", ad, "UYARI",
-                           f"{kod}: KMY şartı kontrol edilemedi: eksik bilgi ({', '.join(eksik)}) "
-                           f"({SUT_4217_NOTU}).",
-                           "Eksik bilgileri girin (yaş, patolojik kırık, T skoru, sekonder "
-                           "osteoporoz, raporda kalça kırığı).")
+        kmy_sonuc = kart("UYARI",
+                         f"{kod}: KMY şartı kontrol edilemedi: eksik bilgi ({', '.join(eksik)}) "
+                         f"({SUT_4217_NOTU}).",
+                         "Eksik bilgileri girin (yaş, patolojik kırık, T skoru, sekonder "
+                         "osteoporoz, raporda kalça kırığı).")
+    return [kmy_sonuc, _kmy_tarihi(girdi, kmy, kod)]
 
-    # KMY tarihi: rapor başlangıç tarihinden önceki son kmy_gecerlilik_yil yıl içinde
+
+def _kmy_tarihi(girdi: ReceteGirdi, kmy: dict, kod: str) -> SutKuralSonuc:
+    """KMY tarihi: rapor başlangıç tarihinden önceki son kmy_gecerlilik_yil yıl içinde."""
     t_ad, yil = "KMY Tarihi", kmy["kmy_gecerlilik_yil"]
     rapor, olcum = girdi.rapor_baslangic_tarihi, girdi.kmy_tarihi
     if olcum is None or rapor is None:
@@ -249,7 +277,7 @@ def _kontrol_kmy(
                                  f"({rapor.isoformat()}) önceki son {yil} yıl ({alt.isoformat()} – "
                                  f"{rapor.isoformat()}) içinde olmalı ({SUT_4217_NOTU}).",
                                  "Güncel KMY ölçümü isteyin.")
-    return [kmy_sonuc, tarih_sonuc]
+    return tarih_sonuc
 
 
 def _tarih_yaz(t: date) -> str:
@@ -272,11 +300,19 @@ def is_gunu_ekle(baslangic: date, n: int, tatiller: frozenset, ayni_gun_sayilir:
 
 
 # Doz şeması: "3*1", "3x1", "3 x 1", "2*0,5" (tablet) veya "2*1000 mg" (doz başına mg).
-_DOZ_SEMASI = re.compile(r"\s*(\d+)\s*[*xX×]\s*(\d+(?:[.,]\d+)?)\s*(mg)?\s*", re.IGNORECASE)
+# İsteğe bağlı dönem öneki: "günde 2*500 mg", "haftada 1*1", "ayda 1*1", "2 haftada 1x1",
+# "14 günde 1x40 mg". "N ayda" desteklenmez (çevrilemez -> UYARI).
+_DOZ_SEMASI = re.compile(
+    r"\s*(?:(?:(\d+)\s*)?(günde|gunde|haftada|ayda)\s+)?(\d+)\s*[*xX×]\s*(\d+(?:[.,]\d+)?)\s*(mg)?\s*",
+    re.IGNORECASE,
+)
+_DONEM_GUN = {"günde": 1, "gunde": 1, "haftada": 7, "ayda": 30}
 _ILAC_MG = re.compile(r"(\d+(?:[.,]\d+)?)\s*mg\b", re.IGNORECASE)
 DOZ_SEMASI_VARSAYIMI = (
     "Varsayım: 'A*B' = günde A kez B tablet; 'A*B mg' = günde A kez B mg, tablet gücü ilaç "
-    "adındaki mg değeri."
+    "adındaki mg değeri. Dönemli yazımda günlük tablet = dönemdeki tablet / dönemin gün sayısı: "
+    "'haftada' = 7 gün, 'N haftada' = 7×N gün, 'ayda' = 30 gün, 'N günde' = N gün "
+    "(eczacı beyanı, SUT ile doğrulanmadı)."
 )
 
 
@@ -284,26 +320,55 @@ def _sayi(metin: str) -> float:
     return float(metin.replace(",", "."))
 
 
+def _doz_coz(sema: Optional[str]) -> Optional[Tuple["re.Match", int, str]]:
+    """Doz şemasını ayrıştırır: (eşleşme, dönemin gün sayısı, dönem yazımı). Geçersizse None."""
+    m = _DOZ_SEMASI.fullmatch(sema or "")
+    if not m:
+        return None
+    donem = (m.group(2) or "").lower()
+    if not donem:
+        return m, 1, ""
+    gun = _DONEM_GUN[donem]
+    if m.group(1) is not None:
+        n = int(m.group(1))
+        if n <= 0 or donem == "ayda":
+            return None  # "0 haftada" ya da "2 ayda": desteklenmiyor
+        gun *= n
+        donem = f"{n} {donem}"
+    return m, gun, donem
+
+
+def doz_donemi_notu(sema: Optional[str]) -> str:
+    """Dönemli şema için mesaja eklenecek varsayım ('haftada' = 7 gün...); günlükse boş."""
+    coz = _doz_coz((sema or "").strip())
+    if not coz or coz[1] == 1:
+        return ""
+    return (f" Varsayım: '{coz[2]}' = {coz[1]} gün; günlük tablet = dönemdeki tablet / {coz[1]} "
+            "(eczacı beyanı, SUT ile doğrulanmadı).")
+
+
 def doz_semasindan_gunluk_tablet(sema: Optional[str], ilac_adi: Optional[str]) -> Optional[float]:
     """
     Doz şemasını günlük tablet sayısına çevirir (varsayım DOZ_SEMASI_VARSAYIMI'nda):
       '3*1', '3x1', '3 x 1'  -> 3 kez x 1 tablet = 3
       '2*1000 mg' + 'Metformin 1000 mg' -> 2 kez x 1000 mg / 1000 mg = 2 tablet
+      'haftada 1*1' -> 1/7; 'ayda 1*1' -> 1/30; '2 haftada 1x1' -> 1/14; '14 günde 1x40 mg' -> /14
     Çevrilemezse None: biçim dışı, sıfır değer, ilaç adında mg yok ya da birden fazla farklı mg var.
     """
-    m = _DOZ_SEMASI.fullmatch(sema or "")
-    if not m:
+    coz = _doz_coz(sema)
+    if coz is None:
         return None
-    kez, miktar = int(m.group(1)), _sayi(m.group(2))
+    m, gun, _ = coz
+    kez, miktar = int(m.group(3)), _sayi(m.group(4))
     if kez <= 0 or miktar <= 0:
         return None
-    if not m.group(3):
-        return kez * miktar
+    if not m.group(5):
+        return kez * miktar / gun
     guclar = {_sayi(x) for x in _ILAC_MG.findall(ilac_adi or "")}
     if len(guclar) != 1:
         return None
     guc = guclar.pop()
-    return kez * miktar / guc if guc > 0 else None
+    return kez * miktar / guc / gun if guc > 0 else None
 
 
 _DUZ_SAYI = re.compile(r"\s*(\d+(?:[.,]\d+)?)\s*")
@@ -439,13 +504,17 @@ class SutKuralMotoru:
                         f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
                         f"'ihlal_durumu' {sorted(_IHLAL_DURUMLARI)} değerlerinden biri olmalı."
                     )
-                if not isinstance(test.get("deger_zorunlu", True), bool):
-                    raise ValueError(
-                        f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
-                        "'deger_zorunlu' true ya da false olmalı."
-                    )
+                for bool_alan in ("deger_zorunlu", "aktif"):
+                    if not isinstance(test.get(bool_alan, True), bool):
+                        raise ValueError(
+                            f"{self.kural_yolu.name}: {grup.get('group_code')} / {test.get('test_name')} "
+                            f"'{bool_alan}' true ya da false olmalı."
+                        )
             if "ldl_esikleri" in grup:
                 self._ldl_esiklerini_dogrula(grup["ldl_esikleri"], grup.get("group_code"))
+        rutin = veri.get("rutin_kontrol_onekleri", [])
+        if not isinstance(rutin, list) or not all(isinstance(x, str) and x.strip() for x in rutin):
+            raise ValueError(f"{self.kural_yolu.name}: 'rutin_kontrol_onekleri' dizgi listesi olmalı.")
         return veri
 
     def _ldl_esiklerini_dogrula(self, esikler, grup_kodu) -> None:
@@ -671,6 +740,26 @@ class SutKuralMotoru:
                 f"{icd_kaydi[0]} - {icd_kaydi[1]}",
             ))
 
+        # Ek tanılar: her biri ayrı ICD_GECERLILIK kartında; geçerli olanlar tanı uyumunda kullanılır
+        gecerli_ek: List[str] = []
+        for ek in (k.strip() for k in (girdi.ek_tani_kodlari or [])):
+            if not ek:
+                continue
+            ek_kayit = self.icd_sorgula(ek)
+            if ek_kayit is None:
+                sonuclar.append(_sonuc(
+                    "ICD_GECERLILIK", "ICD-10 Kod Doğrulama (ek tanı)", "KESINTI_RISKI",
+                    f"Ek tanı '{ek.upper()}' ICD-10 listesinde bulunamadı.",
+                    "Ek tanı kodunu kontrol edip geçerli bir ICD-10 kodu girin.",
+                ))
+            else:
+                gecerli_ek.append(ek)
+                sonuclar.append(_sonuc(
+                    "ICD_GECERLILIK", "ICD-10 Kod Doğrulama (ek tanı)", "UYGUN",
+                    f"Ek tanı: {ek_kayit[0]} - {ek_kayit[1]}",
+                ))
+        sonuclar.extend(self._kontrol_rutin_kontrol(girdi, gecerli_ek))
+
         if hasta_sonucu is not None:
             sonuclar.append(hasta_sonucu)
 
@@ -715,7 +804,7 @@ class SutKuralMotoru:
         grup = self.gruplar[grup_kodu]
 
         if icd_kaydi is not None:
-            sonuclar.append(self._kontrol_ilac_tani(girdi, grup))
+            sonuclar.append(self._kontrol_ilac_tani(girdi, grup, gecerli_ek))
         sonuclar.extend(self._kontrol_brans(girdi, grup))
         # Not: grup düzeyindeki max_daily_dose / max_prescription_days kontrolleri devre dışı
         # (eczacıya göre doz ilacın gücüne göre değişiyor, reçete süresi ise iş günüyle sınırlı).
@@ -771,18 +860,62 @@ class SutKuralMotoru:
         )
 
     # ------------------------------------------------------------- Kontroller
+    def _kontrol_rutin_kontrol(self, girdi: ReceteGirdi, gecerli_ek: List[str]) -> List[SutKuralSonuc]:
+        """
+        Ana tanı rutin kontrol öneki (sut_rules.json rutin_kontrol_onekleri, şu an Z00) ile
+        başlıyorsa geçerli ve rutin kontrol olmayan bir ek tanı gerekir (eczacı beyanı).
+        """
+        onekler = [_icd_normalize(p) for p in self.kural_seti.get("rutin_kontrol_onekleri", [])]
+
+        def rutin_mi(kod: str) -> bool:
+            return any(_icd_normalize(kod).startswith(p) for p in onekler)
+
+        if not onekler or not rutin_mi(girdi.icd_kodu):
+            return []
+        kod, ad = "RUTIN_KONTROL_TANISI", "Rutin Kontrol Tanısı"
+        ana = girdi.icd_kodu.strip().upper()
+        uygun_ek = [e.upper() for e in gecerli_ek if not rutin_mi(e)]
+        if uygun_ek:
+            return [_sonuc(kod, ad, "UYGUN",
+                           f"Ana tanı {ana} rutin kontrol muayenesi; ek tanı var ({', '.join(uygun_ek)}) "
+                           f"({ECZACI_BEYANI}).")]
+        neden = ("ek tanılarda yalnızca rutin kontrol kodu var" if gecerli_ek
+                 else "geçerli bir ek tanı yok")
+        return [_sonuc(kod, ad, "KESINTI_RISKI",
+                       f"Ana tanı {ana}: rutin kontrol muayenesi tek başına ödenmez, ek tanı gerekli; "
+                       f"{neden} ({ECZACI_BEYANI}).",
+                       "Hekimden reçeteye geçerli bir ek tanı yazmasını isteyin.")]
+
     @staticmethod
-    def _kontrol_ilac_tani(girdi: ReceteGirdi, grup: dict) -> SutKuralSonuc:
-        kod = _icd_normalize(girdi.icd_kodu)
+    def _kontrol_ilac_tani(girdi: ReceteGirdi, grup: dict, gecerli_ek: Optional[List[str]] = None) -> SutKuralSonuc:
+        """Ana tanı ya da geçerli ek tanılardan biri grubun izinli öneklerine uyuyorsa UYGUN."""
         izinli = grup.get("allowed_icd_prefixes", [])
-        if not izinli or any(kod.startswith(_icd_normalize(p)) for p in izinli):
+        ana = girdi.icd_kodu.strip().upper()
+        if not izinli:
             return _sonuc(
                 "ILAC_TANI_UYUMU", "İlaç-Tanı Uyumu", "UYGUN",
-                f"{grup['group_name']} için {girdi.icd_kodu.strip().upper()} tanısı uygundur.",
+                f"{grup['group_name']} için {ana} tanısı uygundur.",
             )
+
+        def uyar_mi(kod: str) -> bool:
+            return any(_icd_normalize(kod).startswith(_icd_normalize(p)) for p in izinli)
+
+        if uyar_mi(girdi.icd_kodu):
+            return _sonuc(
+                "ILAC_TANI_UYUMU", "İlaç-Tanı Uyumu", "UYGUN",
+                f"{grup['group_name']} için {ana} tanısı uygundur.",
+            )
+        uyan_ek = [e.strip().upper() for e in (gecerli_ek or []) if uyar_mi(e)]
+        if uyan_ek:
+            return _sonuc(
+                "ILAC_TANI_UYUMU", "İlaç-Tanı Uyumu", "UYGUN",
+                f"{grup['group_name']} için ana tanı {ana} uygun değil, ek tanı "
+                f"{', '.join(uyan_ek)} uygundur.",
+            )
+        ek_metni = f" (ek tanılar: {', '.join(e.strip().upper() for e in gecerli_ek)})" if gecerli_ek else ""
         return _sonuc(
             "ILAC_TANI_UYUMU", "İlaç-Tanı Uyumu", "KESINTI_RISKI",
-            f"{grup['group_name']} için {girdi.icd_kodu.strip().upper()} tanısı SUT'a uygun değil.",
+            f"{grup['group_name']} için {ana} tanısı SUT'a uygun değil{ek_metni}.",
             f"Tanı şu gruplardan biri olmalı: {', '.join(izinli)}",
         )
 
@@ -1124,21 +1257,24 @@ class SutKuralMotoru:
                     "DOZ_SEMASI", "Doz Şeması", "UYARI",
                     f"Doz şeması '{sema}' günlük tablet sayısına çevrilemedi.",
                     "Şemayı 'günde kaç kez * kaç tablet' (örn. 3*1) ya da 'kaç kez * kaç mg' "
-                    "(örn. 2*1000 mg; ilaç adında tek bir mg değeri olmalı) biçiminde girin.",
+                    "(örn. 2*1000 mg; ilaç adında tek bir mg değeri olmalı) biçiminde girin; "
+                    "dönem öneki kullanılabilir: 'haftada 1*1', 'ayda 1*1', '2 haftada 1x1', "
+                    "'14 günde 1x40 mg'.",
                 ))
             else:
                 tablet, kaynak = cozulen, "doz şeması"
+                donem = doz_donemi_notu(sema)
                 if girdi.gunluk_doz is not None and abs(girdi.gunluk_doz - cozulen) > 1e-9:
                     sonuclar.append(_sonuc(
                         "DOZ_SEMASI", "Doz Şeması", "UYARI",
                         f"Doz şeması '{sema}' günde {cozulen:g} tablet ediyor, ancak günlük doz "
-                        f"alanında {girdi.gunluk_doz:g} yazıyor. {DOZ_SEMASI_VARSAYIMI}",
+                        f"alanında {girdi.gunluk_doz:g} yazıyor.{donem} {DOZ_SEMASI_VARSAYIMI}",
                         "Doz şemasını ve günlük dozu birbiriyle tutarlı hale getirin.",
                     ))
                 else:
                     sonuclar.append(_sonuc(
                         "DOZ_SEMASI", "Doz Şeması", "UYGUN",
-                        f"Doz şeması '{sema}' = günde {cozulen:g} tablet. {DOZ_SEMASI_VARSAYIMI}",
+                        f"Doz şeması '{sema}' = günde {cozulen:g} tablet.{donem} {DOZ_SEMASI_VARSAYIMI}",
                     ))
 
         if tablet is None and girdi.gunluk_doz is not None:
@@ -1156,7 +1292,8 @@ class SutKuralMotoru:
                     f"Rapordaki günlük doz '{ham}' günlük tablet sayısına çevrilemedi; rapora "
                     "uygunluk kontrol edilemedi.",
                     "Rapor dozunu düz sayı (örn. 2), 'kaç kez * kaç tablet' (3*1) ya da "
-                    "'kaç kez * kaç mg' (2*1000 mg) biçiminde girin.",
+                    "'kaç kez * kaç mg' (2*1000 mg) biçiminde girin; dönem öneki kullanılabilir "
+                    "('haftada 1*1', '14 günde 1x40 mg').",
                 ))
             elif tablet is None:
                 sonuclar.append(_sonuc(
@@ -1169,14 +1306,14 @@ class SutKuralMotoru:
                 sonuclar.append(_sonuc(
                     "RAPOR_DOZ", "Rapordaki Doza Uygunluk", "KESINTI_RISKI",
                     f"Reçetede günde {tablet:g} tablet ({kaynak}), raporda en fazla "
-                    f"{rapor_metni} tablet: rapora göre olmayan doz.",
+                    f"{rapor_metni} tablet: rapora göre olmayan doz.{doz_donemi_notu(ham)}",
                     "Dozu rapora uygun hale getirin veya raporu güncelletin.",
                 ))
             else:
                 sonuclar.append(_sonuc(
                     "RAPOR_DOZ", "Rapordaki Doza Uygunluk", "UYGUN",
                     f"Reçetede günde {tablet:g} tablet ({kaynak}), rapordaki {rapor_metni} "
-                    "tablet sınırını aşmıyor.",
+                    f"tablet sınırını aşmıyor.{doz_donemi_notu(ham)}",
                 ))
         return sonuclar
 
@@ -1270,6 +1407,8 @@ class SutKuralMotoru:
             referans, referans_adi = date.today(), "bugün"
 
         for test in grup.get("required_lab_tests", []):
+            if not test.get("aktif", True):
+                continue  # pasif test (eczacı beyanı): kart da kapsam notu da üretilmez
             ad = test["test_name"]
             esik = test.get("min_value")  # None: eşik yok, yalnızca varlık kontrolü
             gecerlilik_gun = test.get("validity_days")

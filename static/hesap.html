@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SUTGuard AI hesabım</title>
+<link rel="stylesheet" href="/stil.css">
+</head>
+<body>
+<header class="uyg-ust"><a class="logo" href="/tanitim"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg><span>SUTGuard AI</span><span class="alt-ad">Eczane karar destek paneli</span></a>
+<div class="uyg-sag"><span id="ust-eczane"></span><button type="button" class="cikis" id="cikis">Çıkış</button></div></header>
+<div class="uyg-govde"><nav class="yan" aria-label="Ana menü"><a href="/arayuz">Reçete analizi</a><a href="/arayuz#gecmis-alani">Hasta geçmişi</a><a href="/arayuz#istatistik-kap">İstatistik</a><a href="/arayuz#icd_kodu">ICD-10 ara</a><a href="/hesap" class="hesap aktif" aria-current="page">Hesabım</a></nav>
+<main class="icerik icerik-dar"><div><h1>Hesabım</h1><p class="alt">Eczane bilgileri, giriş bilgileri ve güvenlik ayarları.</p></div>
+<div class="hata-kutu" id="genel-hata" role="alert" hidden></div>
+<form class="kart" aria-label="Eczane bilgileri" novalidate><h2>Eczane bilgileri</h2>
+<div class="satir"><div class="alan"><label for="ad">Eczane adı</label><input id="ad" name="ad" type="text" readonly placeholder="[ECZANE ADI]"></div><div class="alan"><label for="eczaci">Sorumlu eczacı</label><input id="eczaci" name="eczaci" type="text" readonly placeholder="[AD SOYAD]"></div></div>
+<div class="satir"><div class="alan"><label for="il">İl / ilçe</label><input id="il" name="il" type="text" readonly placeholder="[İL / İLÇE]"></div><div class="alan"><label for="tel">Telefon</label><input id="tel" name="tel" type="tel" readonly placeholder="[TELEFON]"></div></div>
+<p class="yardim">Bilgi değişikliği için proje yöneticisine başvurun.</p></form>
+<form class="kart" id="sifre-form" aria-label="Giriş bilgileri" novalidate><h2>Giriş bilgileri</h2>
+<div class="alan"><label for="em">E-posta</label><input id="em" name="em" type="email" readonly placeholder="[E-POSTA]" autocomplete="username"></div>
+<div class="satir"><div class="alan"><label for="s0">Mevcut şifre</label><input id="s0" name="s0" type="password" autocomplete="current-password" maxlength="256"></div><div class="alan"><label for="s1">Yeni şifre</label><input id="s1" name="s1" type="password" autocomplete="new-password" maxlength="256"><span class="yardim">En az 12 karakter. Değişiklikten sonra diğer cihazlardaki oturumlar kapanır.</span></div><div class="alan"><label for="s2">Yeni şifre (tekrar)</label><input id="s2" name="s2" type="password" autocomplete="new-password" maxlength="256"></div></div>
+<div class="hata-kutu" id="sifre-hata" role="alert" hidden></div>
+<div class="tamam-kutu" id="sifre-tamam" role="status" hidden></div>
+<div><button class="btn btn-ana btn-kucuk" type="submit" id="sifre-btn">Şifreyi değiştir</button></div></form>
+<section class="kart" aria-label="Güvenlik"><h2>Güvenlik</h2>
+<div class="ac-kapa"><div><b>İki adımlı doğrulama</b><span>Girişte e-postanıza gelen kodu da ister. Yakında.</span></div><button type="button" id="iki-adim" aria-pressed="false" disabled>Yakında</button></div>
+<p class="gizlilik">Bu sürümde yalnızca sentetik demo verisi kullanılır. Medula bağlantısı yoktur ve Medula şifreniz bu hesapta saklanmaz.</p></section>
+</main></div>
+<script src="/js/hesap.js"></script>
+</body>
+</html>

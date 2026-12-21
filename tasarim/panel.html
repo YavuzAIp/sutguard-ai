@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SUTGuard AI reçete analizi</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header class="uyg-ust"><a class="logo" href="tanitim.html"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg><span>SUTGuard AI</span><span class="alt-ad">Eczane karar destek paneli</span></a>
+<div class="uyg-sag"><span class="rozet">Veri: sentetik (demo)</span><span class="rozet">Medula: kapalı</span><span class="ayrac"></span><span>Örnek Eczanesi</span><a href="giris.html">Çıkış</a></div></header>
+<div class="uyg-govde"><nav class="yan" aria-label="Ana menü"><a href="panel.html" class="aktif">Reçete analizi</a><a href="panel.html">Hasta geçmişi</a><a href="panel.html">İstatistik</a><a href="panel.html">ICD-10 ara</a><a href="hesap.html" class="hesap">Hesabım</a><p>Bu araç karar destek amaçlıdır. SUT’a uygunluğun son kararı eczacıya aittir.</p></nav>
+<main class="icerik"><div><h1>Reçete analizi</h1><p class="alt">Reçeteyi girin, SGK kesintisine yol açabilecek noktaları gönderimden önce görün.</p></div>
+<div class="iki-kolon">
+<form class="kart form-kart" id="recete-form" novalidate>
+<div class="satir"><div class="alan"><label for="hasta">Hasta kodu</label><input id="hasta" name="hasta" type="text" value="HASTA-0001"></div><div class="alan"><label for="brans">Hekim branşı</label><select id="brans" name="brans"><option>Dahiliye</option><option>Endokrinoloji</option><option>Aile hekimliği</option><option>Kardiyoloji</option></select></div></div>
+<div class="satir"><div class="alan"><label for="tani">Ana tanı (ICD-10)</label><input id="tani" name="tani" type="text" value="E11.9"><span class="yardim" id="tani-aciklama">Tip 2 diabetes mellitus, komplikasyonsuz</span></div><div class="alan"><label for="ek">Ek tanı kodları</label><input id="ek" name="ek" type="text" value="I10" placeholder="E11.6, I10"><span class="yardim">En fazla 5 kod, virgülle ayırın</span></div></div>
+<div class="satir"><div class="alan satir-2"><label for="ilac">İlaç adı</label><input id="ilac" name="ilac" type="text" value="Glifor 1000 mg"></div><div class="alan satir-dar"><label for="doz">Doz şeması</label><input id="doz" name="doz" type="text" value="3*1"></div><div class="alan satir-dar"><label for="kutu">Kutu adedi</label><input id="kutu" name="kutu" type="text" value="1"></div></div>
+<div class="alan tarih"><label for="tarih">Reçete tarihi</label><input id="tarih" name="tarih" type="text" value="16.12.2026"></div>
+<div class="alan"><label for="rapor">Rapor metni <small>(isteğe bağlı)</small></label><textarea id="rapor" name="rapor" rows="3">Tip 2 DM. HbA1c: 7,4. GFR: 88. Metformin 3*1 devam.</textarea></div>
+<div class="dugmeler"><button class="btn btn-ana" type="submit" id="analiz">Analiz et</button><button class="btn btn-cerceve" type="button" id="riskli">Riskli örneği göster</button></div>
+</form>
+<section class="sonuc-alani" aria-label="Analiz sonucu" aria-live="polite"><div class="bos" id="bos">Sonuç burada görünecek. Soldaki reçeteyi doldurup <strong>Analiz et</strong> düğmesine basın.</div><div id="sonuc" hidden></div></section>
+</div></main></div>
+<script src="panel.js"></script>
+</body>
+</html>

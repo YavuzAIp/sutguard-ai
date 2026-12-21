@@ -93,6 +93,43 @@ IP ve istek başlıkları kaydedilmez. Kayıt hatası analiz yanıtını etkilem
 - Tablolar (`stats_daily_outcomes`, `stats_daily_rules`) `python db_init.py` ile oluşturulur;
   mevcut bir veritabanında özelliği açmadan önce `db_init.py`'yi yeniden çalıştırın.
 
+### Kimlik doğrulama (varsayılan KAPALI)
+
+`AUTH_AKTIF=1` iken `/api/v1/*` (auth uç noktaları hariç), `/arayuz` ve `/hesap` oturum ister:
+oturumsuz API isteği 401, oturumsuz sayfa isteği `/giris`'e yönlenir. `AUTH_AKTIF=1` ve
+`DATABASE_URL` yoksa servis açılışta hata verip başlamaz. `AUTH_AKTIF=0` iken davranış eskisi
+gibidir ve auth uç noktaları 404 döner ("Giriş şu an kullanılamıyor.").
+
+```bash
+python db_init.py                 # pharmacies, users, auth_sessions, audit_log tabloları
+python kullanici_olustur.py --eczane-adi "..." --email kullanici@alan.adi
+# Şifre getpass ile iki kez sorulur, ekrana yazılmaz; komut satırından ALINMAZ.
+```
+
+- Uç noktalar: `POST /api/v1/auth/giris`, `POST /api/v1/auth/cikis`, `GET /api/v1/auth/ben`
+  (eczane adı ve e-posta), `POST /api/v1/auth/sifre-degistir` (mevcut şifre zorunlu). Genel
+  kayıt uç noktası yoktur.
+- Şifre argon2id ile özetlenir, en az 12 karakter. Düz şifre saklanmaz, loglanmaz, hata
+  mesajına girmez; auth uç noktalarındaki 422 yanıtı girilen değeri geri yazmaz.
+- Oturum sunucu taraflıdır: `secrets.token_urlsafe(32)` belirteci çerezde (`HttpOnly`,
+  `SameSite=Lax`, `Secure`), veritabanında yalnızca SHA-256 özeti. Boşta kalma 30 dk, mutlak
+  süre 12 saat. Çıkışta oturum, şifre değişiminde kullanıcının diğer oturumları iptal edilir.
+  `COOKIE_SECURE=0` yalnızca yerel HTTP denemesi içindir (varsayılan 1).
+- Kaba kuvvet: 5 ardışık hatalı denemede hesap 15 dk kilitlenir; IP başına dakikada en fazla
+  10 deneme (aşılırsa 429). Hatalı e-posta, hatalı şifre, kilitli ya da pasif hesap aynı yanıtı
+  alır: 401 "E-posta veya şifre hatalı". Var olmayan e-postada da şifre özeti doğrulanır.
+  IP sayacı süreç belleğindedir; birden fazla worker'da her worker ayrı sayar.
+- CSRF: auth uç noktalarında her zaman, diğer durum değiştiren isteklerde `AUTH_AKTIF=1` iken
+  `X-Requested-With` başlığı zorunludur (yoksa 403).
+- Güvenlik başlıkları her yanıtta: `Content-Security-Policy` (`default-src 'self'`; sayfalarda
+  satır içi betik/stil yok, özet ya da `unsafe-inline` gerekmez), `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. `/docs` ve `/redoc` CDN kullandığı
+  için CSP dışıdır.
+- `audit_log` yalnızca olay adı, zaman, kullanıcı no ve IP'nin anahtarlı özetini (HMAC-SHA-256)
+  tutar; hasta kodu, reçete içeriği, şifre ya da e-posta yazılmaz. Anahtar `IP_HASH_ANAHTARI`
+  ortam değişkeninden, yoksa süreç başına rastgele.
+- Medula kullanıcı adı, şifresi ya da başka Medula bilgisi için alan, tablo ya da form yoktur.
+
 ## Testler
 
 ```bash
@@ -109,6 +146,14 @@ sabitlendiği için zamana bağlı değildir.
 
 ```
 main.py               FastAPI uygulaması ve endpoint'ler
+auth.py               Kimlik doğrulama: argon2id, sunucu taraflı oturum, kilit ve IP sınırı
+kullanici_olustur.py  Eczane ve kullanıcı oluşturma betiği (şifre getpass ile)
+static/tanitim.html   GET /tanitim: tanıtım sayfası (sentetik demo notu)
+static/giris.html     GET /giris: giriş sayfası; static/hesap.html (GET /hesap): hesap ve şifre değiştirme
+static/arayuz.html    GET /arayuz: reçete analizi paneli (üst çubuk, sol menü)
+static/stil.css       Ortak stil (GET /stil.css); static/arayuz.css panel stili (GET /arayuz.css)
+static/js/            Sayfa betikleri (GET /js/*.js). CDN, dış betik ve dış yazı tipi yok
+tasarim/              Tasarımın düz HTML prototipi (kaynak; uygulama tarafından sunulmaz)
 rule_engine.py        SUT kural motoru: ICD yükleme/sorgulama ve kural kontrolleri
 nlp_engine.py         Rapor metninden klinik değerleri (HbA1c, GFR, ALT, AST, CRP, kreatinin, LDL) çıkarır
 schemas.py            Pydantic istek/yanıt şemaları
@@ -145,16 +190,35 @@ Eşik değerleri, gün sayıları, izinli ICD önekleri ve hekim branşları kod
 
 ### Doğrulanmamış varsayımlar
 
-- **Laboratuvar eşikleri:** HbA1c ≥ 7,0 ve CRP ≥ 10 örnek değerlerdir; SUT'ta bu eşikler
-  yoktur. SUT'taki gerekçe diyabette metformin/sülfonilüre ile kontrolsüzlük, biyolojik
-  ajanlarda DAS28 ya da BASDAİ ve sedimantasyon ya da yüksek CRP'dir. Bu yüzden bu iki testte
-  `ihlal_durumu: "UYARI"` kullanılır: eşik altı değer kesinti değil uyarı verir ve mesajda
-  "bu eşik SUT metninde doğrulanmadı" yazar. `ihlal_durumu` verilmeyen eşik testleri
-  `KESINTI_RISKI` üretir; statin LDL varlık kuralı kesinti riski olarak kalır.
-- **HbA1c değeri şart değil (`deger_zorunlu: false`):** SUT 4.2.38'e göre metformin için HbA1c
-  ya da rapor şartı yoktur (doğrulanacak). Rapor metninde HbA1c yoksa `LAB_HBA1C` kartı
-  üretilmez ve kontrol kapsamı uyarısına da yazılmaz. Değer varsa eşik altı ve geçerlilik
-  aşımı eskisi gibi uyarı verir. Alanı verilmeyen testlerde (CRP gibi) değer yoksa uyarı sürer.
+- **HbA1c ve CRP pasif (`aktif: false`, eczacı beyanı, SUT ile doğrulanmadı):** Eczacıya göre
+  bu tahliller uygulamada kontrol edilmiyor; eşik ve geçerlilik süresi de SUT'ta doğrulanmadı.
+  `required_lab_tests` girişlerinde isteğe bağlı `aktif` alanı vardır (varsayılan `true`);
+  `false` olan test hiç değerlendirilmez: `LAB_*` ve `LAB_*_GECERLILIK` kartı üretmez, kontrol
+  kapsamı uyarısına da girmez. `true`/`false` dışındaki bir değer servis açılışında hata verir.
+  LDL (statin) aktiftir. Girişlerdeki eşik, süre ve `deger_zorunlu` alanları yeniden
+  açılabilsin diye JSON'da duruyor; aşağıdaki iki madde yalnızca test yeniden aktif yapılırsa
+  geçerlidir.
+- **Laboratuvar eşikleri (test aktifse):** HbA1c ve CRP eşikleri (`sut_rules.json`) örnek
+  değerlerdir; SUT'ta bu eşikler yoktur. SUT'taki gerekçe diyabette metformin/sülfonilüre ile
+  kontrolsüzlük, biyolojik ajanlarda DAS28 ya da BASDAİ ve sedimantasyon ya da yüksek CRP'dir.
+  Bu yüzden bu iki testte `ihlal_durumu: "UYARI"` kullanılır: eşik altı değer kesinti değil
+  uyarı verir ve mesajda "bu eşik SUT metninde doğrulanmadı" yazar. `ihlal_durumu` verilmeyen
+  eşik testleri `KESINTI_RISKI` üretir; statin LDL varlık kuralı kesinti riski olarak kalır.
+- **HbA1c değeri şart değil (`deger_zorunlu: false`, test aktifse):** SUT 4.2.38'e göre
+  metformin için HbA1c ya da rapor şartı yoktur (doğrulanacak). Rapor metninde HbA1c yoksa
+  `LAB_HBA1C` kartı üretilmez ve kontrol kapsamı uyarısına da yazılmaz. Değer varsa eşik altı ve
+  geçerlilik aşımı uyarı verir. Alanı verilmeyen aktif testlerde değer yoksa uyarı sürer.
+- **Rutin kontrol tanısı (`RUTIN_KONTROL_TANISI`, eczacı beyanı, SUT ile doğrulanmadı):** Ana
+  tanı `rutin_kontrol_onekleri` (şu an yalnızca `Z00`) ile başlıyorsa rutin kontrol muayenesi
+  tek başına ödenmez, ek tanı gerekir. Geçerli bir ek tanı yoksa ya da ek tanılarda yalnızca
+  rutin kontrol kodu varsa kesinti riski; rutin olmayan geçerli bir ek tanı varsa uygun. Başka Z
+  kodu eklenmedi.
+- **Ek tanılar (`ek_tani_kodlari`, isteğe bağlı, en fazla 5):** Her ek tanı ayrı bir
+  `ICD_GECERLILIK` kartıyla ("ICD-10 Kod Doğrulama (ek tanı)") raporlanır; listede olmayan kod
+  kesinti riski verir ve geçerli sayılmaz. `ILAC_TANI_UYUMU` ana tanı ya da geçerli ek
+  tanılardan herhangi biri uygunsa uygun döner. İlaç bazlı `ILAC_ICD` kuralı yalnızca ana tanıya
+  bakar (değişmedi). Arayüzde "Ek tanı kodları" alanı virgülle ayrılır; ICD yardımcısı her ek
+  tanının açıklamasını gösterir.
 - **Grup B önceki ilaç şartı yer tutucudur:** Gerçek şart tanıya göre en az 3 farklı DMARD
   (biri metotreksat) ya da 3 NSAİ'dir ve henüz uygulanmamıştır.
 - **Antidiyabetik branş kısıtı:** SUT 4.2.38 (1)'e göre metformin, sülfonilüre, alfa
@@ -282,8 +346,15 @@ beyanıdır, SUT ile doğrulanmadı.
     sonuç. Sekonder osteoporoz ve kalça kırığında "Belirtilmedi" "yok" değil bilinmiyor sayılır;
     bu yüzden kesinti riski için ikisinin de "Yok" girilmesi gerekir (biri "Var" olsaydı uygun
     olabilirdi).
+    Çıkarım (kalça kırığı patolojik kırığın bir türü, doğrulanacak): patolojik kırık "Yok" ise
+    kalça kırığı da "Yok", kalça kırığı "Var" ise patolojik kırık da "Var" sayılır ve mesajda
+    belirtilir. Kırık "Yok" + kalça kırığı "Var" çelişkidir: istek reddedilmez (422 değil),
+    `KMY_SARTI` uyarı verir ("bilgiler çelişiyor").
   - `KMY_TARIHI`: KMY, rapor başlangıç tarihinden önceki son `kmy_gecerlilik_yil` yıl içinde
     olmalı; değilse kesinti riski, tarihlerden biri yoksa uyarı. KMY aranmıyorsa kart üretilmez.
+- **NEXIUM_40 raporsuz ödenir (`rapor_gerekli: false`, eczacı beyanı, SUT ile
+  doğrulanmadı):** `ILAC_RAPOR` "rapor gerekmiyor" ile uygun döner; girişin diğer alanları
+  değişmedi.
 - **Yasaklı tanı kodları:** `yasakli_icd_onekleri` şu an boş liste; boşken kontrol üretilmez.
   Hangi kodların ekleneceği belirlenmedi (CSV'deki muayene/kontrol Z kodları aday olarak
   incelendi, eklenmedi).
@@ -300,7 +371,15 @@ beyanıdır, SUT ile doğrulanmadı.
 | `3*1`, `3x1`, `3 x 1` | günde 3 kez 1 tablet | 3 | ikisi de |
 | `2*0,5` | günde 2 kez yarım tablet | 1 | ikisi de |
 | `2*1000 mg` (ilaç adı "Metformin 1000 mg") | günde 2 kez 1000 mg; tablet gücü ilaç adındaki mg | 2 | ikisi de |
+| `günde 2x1`, `günde 2*500 mg` | "günde" öneki; anlamı değişmez | 2 | ikisi de |
+| `haftada 1*1`, `haftada 1x1` | haftada A kez B tablet | A×B / 7 | ikisi de |
+| `2 haftada 1x1` | N haftada A kez B tablet | A×B / (7×N) | ikisi de |
+| `ayda 1*1` | ayda A kez B tablet | A×B / 30 | ikisi de |
+| `14 günde 1x40 mg` | N günde A kez B (tablet ya da mg) | A×B / N | ikisi de |
 
+- **Dönem varsayımı (eczacı beyanı, SUT ile doğrulanmadı):** hafta = 7 gün, ay = 30 gün; günlük
+  tablet = dönemdeki tablet / dönemin gün sayısı. Kart mesajında kullanılan varsayım yazılır
+  ("Varsayım: 'haftada' = 7 gün; ..."). "N ayda" biçimi desteklenmez (uyarı).
 - Çevrilemeyen yazım (biçim dışı, sıfır, ilaç adında mg yok ya da birden fazla farklı mg)
   uyarı verir: `doz_semasi` için `DOZ_SEMASI`, `rapor_gunluk_doz` için `RAPOR_DOZ` kuralı.
 - `doz_semasi` yoksa reçetedeki günlük tablet olarak eskisi gibi `gunluk_doz` kullanılır;
@@ -316,7 +395,8 @@ beyanıdır, SUT ile doğrulanmadı.
 
 - **Süreler örnek, doğrulanmadı:** `sut_rules.json`'daki `validity_months` değerleri (HbA1c ve
   CRP) örnektir; her testin yanında `validity_not: "validity_months örnek, doğrulanmadı"` yazar.
-  Sayıların kendisi için `sut_rules.json`'a bakın.
+  Sayıların kendisi için `sut_rules.json`'a bakın. HbA1c ve CRP şu an pasif olduğu için bu
+  süreler değerlendirilmez.
 - **Referans tarih:** `rapor_baslangic_tarihi` varsa o, yoksa `recete_tarihi`, o da yoksa
   bugün. SUT'ta tahlil geçerliliği genelde rapor tarihine göre aranır.
 - **Süre aşımı uyarıdır, kesinti değil:** Süre doğrulanmadığı için aşım `UYARI` verir; mesajda

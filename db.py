@@ -15,6 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     Date,
+    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -105,6 +106,60 @@ class IstatistikKural(Base):
     kural_kodu = Column(String(50), primary_key=True)
     kural_durumu = Column(String(20), primary_key=True)
     sayi = Column(Integer, nullable=False, default=0)
+
+
+# ------------------------------------------------------------- Kimlik doğrulama
+# Zaman damgaları saat dilimsiz UTC'dir. Düz şifre ve düz oturum belirteci hiçbir tabloda
+# tutulmaz: users.password_hash argon2id özeti, auth_sessions.token_hash SHA-256 özetidir.
+# Medula kullanıcı adı/şifresi ya da başka Medula bilgisi için alan YOKTUR.
+class Pharmacy(Base):
+    __tablename__ = "pharmacies"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ad = Column(String(200), nullable=False)
+    eczaci_adi = Column(String(200))
+    il_ilce = Column(String(200))
+    telefon = Column(String(30))
+    created_at = Column(DateTime, nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    pharmacy_id = Column(Integer, ForeignKey("pharmacies.id"), nullable=False)
+    email_lower = Column(String(254), nullable=False, unique=True)
+    password_hash = Column(String(255), nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=true())
+    failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    locked_until = Column(DateTime)
+    last_login_at = Column(DateTime)
+    created_at = Column(DateTime, nullable=False)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    revoked = Column(Boolean, nullable=False, default=False, server_default=false())
+
+
+class AuditLog(Base):
+    """Yalnızca olay adı, zaman, kullanıcı no ve IP özeti. Hasta kodu, reçete içeriği,
+    şifre ya da e-posta metni YAZILMAZ (sütunu yok)."""
+
+    __tablename__ = "audit_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    at = Column(DateTime, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    event = Column(String(50), nullable=False)
+    ip_hash = Column(String(64))
 
 
 def hasta_kodu_normalize(kod: str) -> str:

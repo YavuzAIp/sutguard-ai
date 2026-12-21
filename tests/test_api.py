@@ -211,6 +211,40 @@ def test_arayuz_osteoporoz_bolumu(sayfa):
     assert '<input type="date" id="kmy_tarihi"' in t
 
 
+@pytest.mark.parametrize("ek", [{"ek_tani_kodlari": None}, {"ek_tani_kodlari": []},
+                                {"ek_tani_kodlari": ["I10"]}, {"ek_tani_kodlari": ["I10", "E78", "E11", "M05", "M06.9"]}])
+def test_ek_tani_kodlari_kabul_edilir(client, ek):
+    assert client.post(URL, json={**GECERLI_ISTEK, **ek}).status_code == 200
+
+
+@pytest.mark.parametrize("deger, konum", [
+    (["I10", "E78", "E11", "M05", "M06.9", "E11.6"], ["ek_tani_kodlari"]),   # en fazla 5
+    (["I10", "E1"], ["ek_tani_kodlari", 1]),                                  # en az 3 karakter
+    ("I10", ["ek_tani_kodlari"]),                                             # liste olmalı
+])
+def test_ek_tani_kodlari_gecersizse_422(client, deger, konum):
+    yanit = client.post(URL, json={**GECERLI_ISTEK, "ek_tani_kodlari": deger})
+    assert yanit.status_code == 422
+    assert any(h["loc"][1:1 + len(konum)] == konum for h in yanit.json()["detail"])
+
+
+def test_ek_tani_api_kartlari(client):
+    yanit = client.post(URL, json={**GECERLI_ISTEK, "ek_tani_kodlari": ["I10", "X99.9"]}).json()
+    ek = [s for s in yanit["kural_sonuclari"] if s["kural_adi"] == "ICD-10 Kod Doğrulama (ek tanı)"]
+    assert [s["durum"] for s in ek] == ["UYGUN", "KESINTI_RISKI"]
+
+
+def test_arayuz_ek_tani_alani(sayfa):
+    t = sayfa.text
+    assert '<label for="ek_tani_kodlari">Ek tanı kodları</label>' in t
+    assert '<input type="text" id="ek_tani_kodlari"' in t
+    assert 'id="ek-tani-bilgi"' in t and 'id="hata-ek_tani_kodlari"' in t
+    # Virgülle ayrılır, boşsa alan gönderilmez; ICD yardımcısı ek tanıları da sorgular
+    assert "function ekTanilariAyir(metin)" in t
+    assert "if (ekTanilar.length) yuk.ek_tani_kodlari = ekTanilar;" in t
+    assert 'ekTaniGirdi.addEventListener("blur", ekTaniSorgula);' in t
+
+
 def test_arayuz_uygun_ornek_tek_uyari_notu(sayfa):
     assert "✓ Uygun örnek (tek uyarı)" in sayfa.text
     assert "tanımlı kontroller uygun; tanım eksik olanlar tek uyarıda" in sayfa.text
@@ -290,11 +324,25 @@ def test_icd_url_kodlu_yildiz(icd_client):
 
 
 # ------------------------------------------------------------------ Arayüz
+class ArayuzSayfasi:
+    """/arayuz yanıtı + bağladığı dış dosyalar.
+    Beklenti değişti: CSP gereği satır içi betik/stil kaldırıldı; davranış /js/arayuz.js'te,
+    stil /arayuz.css'te. Arayüz testleri sayfayı bu üçünün birleşik metni üzerinden denetler;
+    headers yalnızca HTML yanıtınındır."""
+
+    def __init__(self, client):
+        yanit = client.get("/arayuz")
+        assert yanit.status_code == 200
+        self.html = yanit.text
+        self.headers = yanit.headers
+        ekler = [client.get(y) for y in ("/js/arayuz.js", "/arayuz.css")]
+        assert all(e.status_code == 200 for e in ekler)
+        self.text = "\n".join([self.html] + [e.text for e in ekler])
+
+
 @pytest.fixture
 def sayfa(client):
-    yanit = client.get("/arayuz")
-    assert yanit.status_code == 200
-    return yanit
+    return ArayuzSayfasi(client)
 
 
 def test_arayuz_html_doner(sayfa):

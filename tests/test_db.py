@@ -285,8 +285,11 @@ def test_acik_surucu_belirtilmisse_korunur():
 # ------------------------------------------------------------ Şema ve db_init
 def test_tablolar_drugs_icd_yok(engine):
     # Hasta tabloları + iki anonim istatistik sayacı (tests/test_istatistik.py). drugs/icd10_codes yok.
+    # Beklenti değişti: kimlik doğrulama için pharmacies, users, auth_sessions, audit_log eklendi
+    # (tests/test_auth.py). Medula bilgisi için tablo yok.
     assert set(inspect(engine).get_table_names()) == {
         "patients", "medical_reports", "prescriptions", "stats_daily_outcomes", "stats_daily_rules",
+        "pharmacies", "users", "auth_sessions", "audit_log",
     }
 
 

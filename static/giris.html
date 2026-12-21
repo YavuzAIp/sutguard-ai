@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SUTGuard AI giriş</title>
+<link rel="stylesheet" href="/stil.css">
+</head>
+<body>
+<div class="giris">
+<section class="giris-sol"><a class="logo" href="/tanitim"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg><span>SUTGuard AI</span></a>
+<div><h1>Reçeteyi teslim etmeden önce kesinti riskini görün.</h1><p>Her eczane kendi hesabıyla girer. SUT kurallarına göre reçete, rapor ve doz kontrolleri tek ekranda.</p></div>
+<small>İzmir Bakırçay Üniversitesi Bilgisayar Mühendisliği bitirme projesi</small></section>
+<section class="giris-sag"><form class="giris-kutu" id="giris-form" novalidate>
+<div><h2>Eczane girişi</h2><p class="alt">E-posta ve şifrenizle oturum açın.</p></div>
+<div class="hata-kutu" id="hata" role="alert" hidden></div>
+<div class="alan"><label for="mail">E-posta</label><input id="mail" name="mail" type="email" autocomplete="username" maxlength="254"></div>
+<div class="alan"><div class="sifre-satir"><label for="sifre">Şifre</label><button class="metin-dugme" type="button" id="goster" aria-controls="sifre">Göster</button></div><input id="sifre" name="sifre" type="password" autocomplete="current-password" maxlength="256"></div>
+<button class="btn btn-ana btn-genis" type="submit" id="giris-btn" disabled>Giriş yap</button>
+<p class="bilgi">Genel kayıt yoktur. Hesap açtırmak ya da şifrenizi sıfırlatmak için proje yöneticisine başvurun.</p>
+<div class="uyari-kutu">Bu hesap yalnızca SUTGuard AI içindir. Medula veya SGK şifrenizi bu sitede hiçbir yerde girmeyin.</div>
+</form></section></div>
+<script src="/js/giris.js"></script>
+</body>
+</html>

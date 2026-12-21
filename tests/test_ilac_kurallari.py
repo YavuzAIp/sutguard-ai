@@ -50,9 +50,14 @@ def test_gercek_dosya_yalnizca_verilen_uc_giris(ilacli_motor):
     assert "matofin" in tanimlar["METFORMIN_500"]["anahtar_kelimeler"]
     for t in tanimlar.values():
         assert t["not"] == ECZACI_BEYANI
-        # Verilmeyen değerler uydurulmadı: ICD ve rapor alanları tanımsız (null)
+        # Verilmeyen değerler uydurulmadı: ICD alanı tanımsız (null)
         assert t["izinli_icd_onekleri"] is None
-        assert t["rapor_gerekli"] is None
+    # Beklenti değişti: NEXIUM_40 rapor_gerekli artık false (eczacı: raporsuz da ödenir);
+    # metforminlerde hâlâ tanımsız (null)
+    assert tanimlar["METFORMIN_1000"]["rapor_gerekli"] is None
+    assert tanimlar["METFORMIN_500"]["rapor_gerekli"] is None
+    assert tanimlar["NEXIUM_40"]["rapor_gerekli"] is False
+    assert "raporsuz da ödenir" in tanimlar["NEXIUM_40"]["rapor_gerekli_not"]
     # Branş: metforminler "TUM_HEKIMLER" (SUT 4.2.38, doğrulanacak), Nexium hâlâ tanımsız
     assert tanimlar["METFORMIN_1000"]["izinli_branslar"] == "TUM_HEKIMLER"
     assert tanimlar["METFORMIN_500"]["izinli_branslar"] == "TUM_HEKIMLER"
@@ -163,7 +168,8 @@ def test_tanimsiz_ilac_grup_kurallari_devam_eder_ve_uyari(ilacli_motor):
     # Grup kuralları (GRUP_A_DIABET) yine çalışıyor
     assert yanit.ilac_grubu == "GRUP_A_DIABET"
     assert tek_kural(yanit, "ILAC_TANI_UYUMU").durum == "UYGUN"
-    assert tek_kural(yanit, "LAB_HBA1C").durum == "UYGUN"
+    # Beklenti değişti: HbA1c gerçek dosyada aktif:false, LAB_HBA1C kartı üretilmiyor (eskiden UYGUN)
+    assert kurallar(yanit, "LAB_HBA1C") == []
     assert kurallar(yanit, "MAX_GUNLUK_DOZ") == []
     assert yanit.genel_durum == "UYARI"
 
@@ -283,17 +289,20 @@ def test_glifor_rapor_metni_yok_hba1c_karti_yok(ilacli_motor):
     assert not [s for s in yanit.kural_sonuclari if "HbA1c" in s.mesaj]
 
 
+# Beklenti değişti: HbA1c gerçek dosyada aktif:false. Aşağıdaki iki test "değer varsa eşik ve
+# geçerlilik çalışır" mekanizmasını sınadığı için aktif tanımlı kopyayla (ilacli_lab_motor)
+# çalışır; gerçek dosyada kart üretilmediği tests/test_lab_aktif.py'de sınanır.
 @pytest.mark.parametrize("metin, beklenen", [("HbA1c: 6,5", "UYARI"), ("HbA1c: 8,2", "UYGUN")])
-def test_glifor_hba1c_degeri_varsa_esik(ilacli_motor, metin, beklenen):
-    sonuc = tek_kural(_analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", rapor_metni=metin), "LAB_HBA1C")
+def test_glifor_hba1c_degeri_varsa_esik(ilacli_lab_motor, metin, beklenen):
+    sonuc = tek_kural(_analiz(ilacli_lab_motor, ilac_adi="Glifor 1000 mg", rapor_metni=metin), "LAB_HBA1C")
     assert sonuc.durum == beklenen
     if beklenen == "UYARI":
         assert "Bu eşik SUT metninde doğrulanmadı." in sonuc.mesaj
 
 
-def test_glifor_hba1c_degeri_varsa_gecerlilik_asimi_uyari(ilacli_motor):
+def test_glifor_hba1c_degeri_varsa_gecerlilik_asimi_uyari(ilacli_lab_motor):
     # Değer varsa geçerlilik kontrolü eskisi gibi çalışır (süre aşımı UYARI)
-    yanit = _analiz(ilacli_motor, ilac_adi="Glifor 1000 mg", rapor_metni="HbA1c: 8,2",
+    yanit = _analiz(ilacli_lab_motor, ilac_adi="Glifor 1000 mg", rapor_metni="HbA1c: 8,2",
                     tahlil_tarihi="2025-01-01")
     assert tek_kural(yanit, "LAB_HBA1C").durum == "UYGUN"
     assert tek_kural(yanit, "LAB_HBA1C_GECERLILIK").durum == "UYARI"
@@ -302,8 +311,8 @@ def test_glifor_hba1c_degeri_varsa_gecerlilik_asimi_uyari(ilacli_motor):
 # ------------------------------------------------------- Kontrol kapsamı (tek uyarı)
 @pytest.mark.parametrize("ilac, alanlar, eksik_sayi", [
     ("Glifor 1000 mg", "ICD (izinli_icd_onekleri), rapor (rapor_gerekli), kutu (kutu_secenekleri)", 3),
-    ("Nexium 40 mg", "ICD (izinli_icd_onekleri), branş (izinli_branslar), rapor (rapor_gerekli), "
-                     "doz (max_gunluk_tablet)", 4),
+    # Beklenti değişti: Nexium rapor_gerekli artık false (tanımlı), listeden çıktı: 4 -> 3
+    ("Nexium 40 mg", "ICD (izinli_icd_onekleri), branş (izinli_branslar), doz (max_gunluk_tablet)", 3),
 ])
 def test_kapsam_eksik_alanlar_tek_uyari(ilacli_motor, ilac, alanlar, eksik_sayi):
     yanit = _analiz(ilacli_motor, ilac_adi=ilac, kutu_adedi=14)

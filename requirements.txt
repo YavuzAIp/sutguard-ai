@@ -2,6 +2,8 @@
 fastapi>=0.110
 uvicorn>=0.29
 pydantic>=2.6
+# Şifre özeti (argon2id) — kimlik doğrulama (AUTH_AKTIF=1)
+argon2-cffi>=23.1
 # İsteğe bağlı veritabanı (DATABASE_URL tanımlıysa kullanılır)
 sqlalchemy>=2.0
 psycopg2-binary>=2.9

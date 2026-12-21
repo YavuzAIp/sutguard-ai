@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Dict, List, Literal, Optional, Union
+from typing import Annotated, Dict, List, Literal, Optional, Union
 
 import re
 
@@ -122,6 +122,10 @@ class ReceteGirdi(BaseModel):
         description="KMY T skoru (örn. -2.5). Boşsa rapor metninden okunmaya çalışılır.",
     )
     kmy_tarihi: Optional[date] = Field(default=None, description="Kemik mineral yoğunluğu ölçüm tarihi")
+    ek_tani_kodlari: Optional[List[Annotated[str, Field(min_length=3, max_length=10)]]] = Field(
+        default=None, max_length=5,
+        description="Ek ICD-10 tanı kodları (en fazla 5). Ana tanı rutin kontrol (Z00) ise ek tanı gerekir.",
+    )
 
     @field_validator("rapor_gunluk_doz", mode="before")
     @classmethod
@@ -208,3 +212,37 @@ class AnalizYaniti(BaseModel):
     cikarilan_klinik_degerler: Dict[str, Optional[float]] = Field(default_factory=dict)
     kural_sonuclari: List[SutKuralSonuc] = Field(default_factory=list)
     ozet: str
+
+
+# ------------------------------------------------------------- Kimlik doğrulama
+# Şifre uzunluk kuralı (en az 12) uç noktada denetlenir ki Türkçe mesaj dönsün; burada yalnızca
+# kaba üst sınırlar var. Auth uç noktalarında 422 yanıtı girilen değeri (şifreyi) geri yazmaz.
+class GirisIstegi(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    sifre: str = Field(..., min_length=1, max_length=256)
+
+    def __repr__(self) -> str:  # şifre log/hata çıktısına düşmesin
+        return "GirisIstegi(email=***, sifre=***)"
+
+    __str__ = __repr__
+
+
+class SifreDegistirIstegi(BaseModel):
+    mevcut_sifre: str = Field(..., min_length=1, max_length=256)
+    yeni_sifre: str = Field(..., min_length=1, max_length=256)
+
+    def __repr__(self) -> str:
+        return "SifreDegistirIstegi(mevcut_sifre=***, yeni_sifre=***)"
+
+    __str__ = __repr__
+
+
+class BenYaniti(BaseModel):
+    """GET /api/v1/auth/ben yanıtı."""
+
+    eczane_adi: str
+    email: str
+
+
+class MesajYaniti(BaseModel):
+    mesaj: str

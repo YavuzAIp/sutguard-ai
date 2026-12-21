@@ -6,6 +6,8 @@
   "gun_sayimi_not": "eczacı beyanı; ikisi (A/B) UYARI modu artık varsayılan değil. 'ayni_gun_dahil': reçete günü 1. iş günü sayılır (Cuma yazılan reçetenin son teslim günü Çarşamba). Diğer değerler: 'ertesi_gun' (reçete günü sayılmaz), 'ikisi' (iki yöntem de hesaplanır, ayrışırsa UYARI).",
   "yarim_gun_is_gunu_sayilir": true,
   "yarim_gun_not": "Arife (yarım gün) mesai olduğu için iş günü sayılır; doğrulanacak.",
+  "rutin_kontrol_onekleri": ["Z00"],
+  "rutin_kontrol_not": "eczacı beyanı, SUT ile doğrulanmadı: rutin kontrol muayenesi tek başına ödenmez, ek tanı gerekli",
   "drug_groups": [
     {
       "group_code": "GRUP_A_DIABET",
@@ -26,6 +28,8 @@
       "required_lab_tests": [
         {
           "test_name": "HbA1c",
+          "aktif": false,
+          "aktif_not": "eczacı beyanı, SUT ile doğrulanmadı: bu tahlil uygulamada kontrol edilmiyor; eşik ve süre SUT'ta doğrulanmadı",
           "min_value": 7.0,
           "ihlal_durumu": "UYARI",
           "validity_months": 6,
@@ -63,6 +67,8 @@
       "required_lab_tests": [
         {
           "test_name": "CRP",
+          "aktif": false,
+          "aktif_not": "eczacı beyanı, SUT ile doğrulanmadı: bu tahlil uygulamada kontrol edilmiyor; eşik ve süre SUT'ta doğrulanmadı",
           "min_value": 10.0,
           "ihlal_durumu": "UYARI",
           "validity_months": 3,

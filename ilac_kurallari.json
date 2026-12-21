@@ -35,7 +35,8 @@
       "kutu_secenekleri": [14, 28],
       "izinli_icd_onekleri": null,
       "izinli_branslar": null,
-      "rapor_gerekli": null,
+      "rapor_gerekli": false,
+      "rapor_gerekli_not": "eczacı beyanı, SUT ile doğrulanmadı: raporsuz da ödenir",
       "not": "eczacı beyanı, SUT ile doğrulanmadı"
     },
     {

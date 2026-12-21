@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SUTGuard AI hesabım</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header class="uyg-ust"><a class="logo" href="tanitim.html"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"></path><path d="M8.5 12l2.5 2.5 4.5-5"></path></svg><span>SUTGuard AI</span><span class="alt-ad">Eczane karar destek paneli</span></a>
+<div class="uyg-sag"><span>Örnek Eczanesi</span><a href="giris.html">Çıkış</a></div></header>
+<div class="uyg-govde"><nav class="yan" aria-label="Ana menü"><a href="panel.html">Reçete analizi</a><a href="panel.html">Hasta geçmişi</a><a href="panel.html">İstatistik</a><a href="panel.html">ICD-10 ara</a><a href="hesap.html" class="hesap aktif">Hesabım</a></nav>
+<main class="icerik icerik-dar"><div><h1>Hesabım</h1><p class="alt">Eczane bilgileri, giriş bilgileri ve güvenlik ayarları.</p></div>
+<form class="kart" aria-label="Eczane bilgileri" novalidate><h2>Eczane bilgileri</h2>
+<div class="satir"><div class="alan"><label for="ad">Eczane adı</label><input id="ad" name="ad" type="text" value="Örnek Eczanesi"></div><div class="alan"><label for="eczaci">Sorumlu eczacı</label><input id="eczaci" name="eczaci" type="text" value="[AD SOYAD]"></div></div>
+<div class="satir"><div class="alan"><label for="il">İl / ilçe</label><input id="il" name="il" type="text" value="[İL / İLÇE]"></div><div class="alan"><label for="tel">Telefon</label><input id="tel" name="tel" type="tel" value="[TELEFON]"></div></div></form>
+<form class="kart" aria-label="Giriş bilgileri" novalidate><h2>Giriş bilgileri</h2>
+<div class="alan"><label for="em">E-posta</label><input id="em" name="em" type="email" value="eczane@ornek.com" autocomplete="username"></div>
+<div class="satir"><div class="alan"><label for="s0">Mevcut şifre</label><input id="s0" name="s0" type="password" value="" autocomplete="current-password"></div><div class="alan"><label for="s1">Yeni şifre</label><input id="s1" name="s1" type="password" value="" autocomplete="new-password"><span class="yardim">En az 12 karakter</span></div><div class="alan"><label for="s2">Yeni şifre (tekrar)</label><input id="s2" name="s2" type="password" value="" autocomplete="new-password"></div></div>
+<div><button class="btn btn-ana btn-kucuk" type="submit">Değişiklikleri kaydet</button></div></form>
+<section class="kart" aria-label="Güvenlik"><h2>Güvenlik</h2>
+<div class="ac-kapa"><div><b>İki adımlı doğrulama</b><span>Girişte e-postanıza gelen kodu da ister. Önerilir.</span></div><button type="button" id="iki-adim" aria-pressed="false">Kapalı</button></div>
+<p class="gizlilik">Bu sürümde yalnızca sentetik demo verisi kullanılır. Medula bağlantısı kapalıdır ve Medula şifreniz bu hesapta saklanmaz.</p></section>
+</main></div>
+<script src="hesap.js"></script>
+</body>
+</html>

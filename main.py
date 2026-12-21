@@ -12,11 +12,29 @@ from fastapi import (
     HTTPException,
     Path as YolParametresi,
     Query,
+    Request,
     Response,
 )
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
+from auth import (
+    CEREZ_ADI,
+    HATALI_GIRIS_MESAJI,
+    MUTLAK_OTURUM_SURESI,
+    DenemeSiniriHatasi,
+    KimlikDeposu,
+    KimlikHatasi,
+    MevcutSifreHatasi,
+    Oturum,
+    SifreKuraliHatasi,
+    cerez_guvenli_mi,
+    kimlik_deposu_ortamdan,
+)
 from db import HastaDeposu, depo_ortamdan
 from istatistik import (
     IstatistikDeposu,
@@ -28,16 +46,52 @@ from rule_engine import GecmisKaynagiHatasi, SutKuralMotoru
 from schemas import (
     HASTA_KODU_DESENI,
     AnalizYaniti,
+    BenYaniti,
+    GirisIstegi,
     HastaGecmisYaniti,
     IcdSorguYaniti,
     IstatistikOzeti,
+    MesajYaniti,
     ReceteGirdi,
+    SifreDegistirIstegi,
 )
 
 KLASOR = Path(__file__).resolve().parent
 CSV_YOLU = KLASOR / "icd10_kodlari.csv"
 KURAL_YOLU = KLASOR / "sut_rules.json"
-ARAYUZ_YOLU = KLASOR / "static" / "arayuz.html"
+STATIK = KLASOR / "static"
+ARAYUZ_YOLU = STATIK / "arayuz.html"
+GIRIS_YOLU = STATIK / "giris.html"
+HESAP_YOLU = STATIK / "hesap.html"
+TANITIM_YOLU = STATIK / "tanitim.html"
+# Stil ve betikler dış dosyadır (satır içi yok). Yalnızca şu dosyalar ve static/js/ sunulur;
+# static/*.html sayfaları kendi yollarından (/arayuz, /giris, /hesap, /tanitim) ve oturum
+# denetiminden geçer, statik klasör olarak açılmaz.
+STIL_DOSYALARI = {"/stil.css": STATIK / "stil.css", "/arayuz.css": STATIK / "arayuz.css"}
+JS_KLASORU = STATIK / "js"
+
+AUTH_ONEKI = "/api/v1/auth/"
+KORUMALI_SAYFALAR = frozenset({"/arayuz", "/hesap"})
+GUVENLI_YONTEMLER = frozenset({"GET", "HEAD", "OPTIONS"})
+CSRF_BASLIGI = "x-requested-with"
+# Swagger/ReDoc arayüzü CDN'den yüklenir; sıkı CSP onları bozar (diğer başlıklar yine eklenir)
+CSP_DISI = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})
+
+
+# Satır içi betik/stil kalmadığı için özet (hash) ya da 'unsafe-inline' yok. arayuz.html'deki
+# <script type="application/json"> bir veri bloğudur, çalıştırılmaz; CSP onu engellemez.
+CSP = "; ".join([
+    "default-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+GUVENLIK_BASLIKLARI = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 @lru_cache(maxsize=1)
@@ -58,10 +112,22 @@ def get_istatistik_deposu() -> Optional[IstatistikDeposu]:
     return istatistik_deposu_ortamdan()
 
 
+@lru_cache(maxsize=1)
+def get_kimlik_deposu() -> Optional[KimlikDeposu]:
+    """Varsayılan KAPALI (AUTH_AKTIF=0): None. AUTH_AKTIF=1 ve DATABASE_URL yoksa RuntimeError."""
+    return kimlik_deposu_ortamdan()
+
+
+def _kimlik_deposu() -> Optional[KimlikDeposu]:
+    return app.dependency_overrides.get(get_kimlik_deposu, get_kimlik_deposu)()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Dosyalar açılışta yüklensin: CSV/JSON eksikse servis ilk istekte değil başlarken hata versin.
     app.dependency_overrides.get(get_motor, get_motor)()
+    # AUTH_AKTIF=1 ve DATABASE_URL yoksa burada anlaşılır bir hatayla başlamaz.
+    _kimlik_deposu()
     yield
 
 
@@ -78,6 +144,59 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.mount("/js", StaticFiles(directory=JS_KLASORU), name="js")
+
+
+def _korumali_mi(yol: str) -> bool:
+    return (yol.startswith("/api/v1/") and not yol.startswith(AUTH_ONEKI)) or yol in KORUMALI_SAYFALAR
+
+
+def _ip(request: Request) -> Optional[str]:
+    # Vekil sunucu arkasında X-Forwarded-For'a güvenilmez (istemci sahteleyebilir).
+    return request.client.host if request.client else None
+
+
+@app.middleware("http")
+async def guvenlik_katmani(request: Request, call_next):
+    yol = request.url.path
+    try:
+        depo = _kimlik_deposu()
+        # CSRF: durum değiştiren isteklerde özel başlık zorunlu. Auth uç noktalarında her zaman,
+        # diğer uç noktalarda AUTH_AKTIF=1 iken (AUTH_AKTIF=0'da eski istemciler bozulmasın).
+        if (request.method not in GUVENLI_YONTEMLER and (yol.startswith(AUTH_ONEKI) or depo is not None)
+                and not request.headers.get(CSRF_BASLIGI)):
+            yanit = JSONResponse(status_code=403,
+                                 content={"detail": "İstek reddedildi: X-Requested-With başlığı eksik."})
+        elif depo is not None and _korumali_mi(yol):
+            oturum = await run_in_threadpool(depo.oturum_dogrula, request.cookies.get(CEREZ_ADI))
+            if oturum is None:
+                if yol.startswith("/api/"):
+                    yanit = JSONResponse(status_code=401, content={"detail": "Oturum gerekli."})
+                else:
+                    yanit = RedirectResponse("/giris", status_code=303)
+            else:
+                request.state.oturum = oturum
+                yanit = await call_next(request)
+        else:
+            yanit = await call_next(request)
+    except KimlikHatasi:
+        yanit = JSONResponse(status_code=503, content={"detail": "Kimlik doğrulama servisine ulaşılamadı."})
+    if yol not in CSP_DISI:
+        yanit.headers["Content-Security-Policy"] = CSP
+    for ad, deger in GUVENLIK_BASLIKLARI.items():
+        yanit.headers[ad] = deger
+    return yanit
+
+
+@app.exception_handler(RequestValidationError)
+async def dogrulama_hatasi(request: Request, hata: RequestValidationError):
+    """Auth uç noktalarında 422 yanıtı girilen değeri (şifre olabilir) geri yazmaz."""
+    if not request.url.path.startswith(AUTH_ONEKI):
+        return await request_validation_exception_handler(request, hata)
+    detay = [{k: v for k, v in h.items() if k not in ("input", "ctx", "url")} for h in hata.errors()]
+    return JSONResponse(status_code=422, content={"detail": detay})
 
 
 @app.get("/")
@@ -178,11 +297,120 @@ def favicon() -> Response:
     return Response(status_code=204)
 
 
+def _sayfa(yol: Path) -> FileResponse:
+    return FileResponse(yol, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/arayuz", include_in_schema=False)
 def arayuz() -> FileResponse:
     """Eczacı arayüzü: tek dosyalık, harici kaynak kullanmayan statik sayfa."""
-    return FileResponse(
-        ARAYUZ_YOLU,
-        media_type="text/html; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+    return _sayfa(ARAYUZ_YOLU)
+
+
+@app.get("/stil.css", include_in_schema=False)
+@app.get("/arayuz.css", include_in_schema=False)
+def stil_dosyasi(request: Request) -> FileResponse:
+    """Ortak stil (stil.css) ve panel stili (arayuz.css); oturumsuz açıktır (giriş sayfası da kullanır)."""
+    return FileResponse(STIL_DOSYALARI[request.url.path], media_type="text/css; charset=utf-8")
+
+
+@app.get("/tanitim", include_in_schema=False)
+def tanitim_sayfasi() -> FileResponse:
+    return _sayfa(TANITIM_YOLU)
+
+
+@app.get("/giris", include_in_schema=False)
+def giris_sayfasi() -> FileResponse:
+    return _sayfa(GIRIS_YOLU)
+
+
+@app.get("/hesap", include_in_schema=False)
+def hesap_sayfasi() -> FileResponse:
+    """AUTH_AKTIF=1 iken oturum ister (oturumsuz istek /giris'e yönlenir)."""
+    return _sayfa(HESAP_YOLU)
+
+
+# --------------------------------------------------------------- Kimlik doğrulama
+# Genel kayıt (signup) uç noktası YOKTUR; kullanıcılar kullanici_olustur.py ile eklenir.
+def kimlik_gerekli() -> KimlikDeposu:
+    depo = _kimlik_deposu()
+    if depo is None:
+        raise HTTPException(status_code=404, detail="Giriş şu an kullanılamıyor.")
+    return depo
+
+
+def oturum_gerekli(request: Request, depo: KimlikDeposu = Depends(kimlik_gerekli)) -> Oturum:
+    try:
+        oturum = depo.oturum_dogrula(request.cookies.get(CEREZ_ADI))
+    except KimlikHatasi:
+        raise HTTPException(status_code=503, detail="Kimlik doğrulama servisine ulaşılamadı.")
+    if oturum is None:
+        raise HTTPException(status_code=401, detail="Oturum gerekli.")
+    return oturum
+
+
+def _cerez_ayarla(response: Response, belirtec: str) -> None:
+    response.set_cookie(
+        CEREZ_ADI, belirtec, max_age=int(MUTLAK_OTURUM_SURESI.total_seconds()), path="/",
+        httponly=True, samesite="lax", secure=cerez_guvenli_mi(),
     )
+
+
+def _cerez_sil(response: Response) -> None:
+    response.delete_cookie(CEREZ_ADI, path="/", httponly=True, samesite="lax", secure=cerez_guvenli_mi())
+
+
+@app.post("/api/v1/auth/giris", response_model=MesajYaniti)
+def auth_giris(
+    istek: GirisIstegi, request: Request, response: Response,
+    depo: KimlikDeposu = Depends(kimlik_gerekli),
+) -> MesajYaniti:
+    try:
+        sonuc = depo.giris(istek.email, istek.sifre, _ip(request))
+    except DenemeSiniriHatasi:
+        raise HTTPException(status_code=429, detail="Çok fazla giriş denemesi. Bir dakika sonra tekrar deneyin.")
+    except KimlikHatasi:
+        raise HTTPException(status_code=503, detail="Kimlik doğrulama servisine ulaşılamadı.")
+    if sonuc is None:
+        # Hatalı e-posta, hatalı şifre, kilitli ya da pasif hesap: hep aynı kod ve mesaj
+        raise HTTPException(status_code=401, detail=HATALI_GIRIS_MESAJI)
+    _cerez_ayarla(response, sonuc.belirtec)
+    return MesajYaniti(mesaj="Giriş başarılı.")
+
+
+@app.post("/api/v1/auth/cikis", response_model=MesajYaniti)
+def auth_cikis(request: Request, response: Response,
+               depo: KimlikDeposu = Depends(kimlik_gerekli)) -> MesajYaniti:
+    try:
+        depo.cikis(request.cookies.get(CEREZ_ADI), _ip(request))
+    except KimlikHatasi:
+        raise HTTPException(status_code=503, detail="Kimlik doğrulama servisine ulaşılamadı.")
+    _cerez_sil(response)
+    return MesajYaniti(mesaj="Çıkış yapıldı.")
+
+
+@app.get("/api/v1/auth/ben", response_model=BenYaniti)
+def auth_ben(oturum: Oturum = Depends(oturum_gerekli),
+             depo: KimlikDeposu = Depends(kimlik_gerekli)) -> BenYaniti:
+    try:
+        return BenYaniti(**depo.ben(oturum))
+    except KimlikHatasi:
+        raise HTTPException(status_code=503, detail="Kimlik doğrulama servisine ulaşılamadı.")
+
+
+@app.post("/api/v1/auth/sifre-degistir", response_model=MesajYaniti)
+def auth_sifre_degistir(
+    istek: SifreDegistirIstegi, request: Request,
+    oturum: Oturum = Depends(oturum_gerekli), depo: KimlikDeposu = Depends(kimlik_gerekli),
+) -> MesajYaniti:
+    try:
+        depo.sifre_degistir(oturum, istek.mevcut_sifre, istek.yeni_sifre, _ip(request))
+    except SifreKuraliHatasi as hata:
+        raise HTTPException(status_code=400, detail=str(hata))
+    except MevcutSifreHatasi:
+        raise HTTPException(status_code=400, detail="Mevcut şifre hatalı.")
+    except DenemeSiniriHatasi:
+        raise HTTPException(status_code=429, detail="Çok fazla deneme. Bir dakika sonra tekrar deneyin.")
+    except KimlikHatasi:
+        raise HTTPException(status_code=503, detail="Kimlik doğrulama servisine ulaşılamadı.")
+    return MesajYaniti(mesaj="Şifre değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.")

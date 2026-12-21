@@ -44,15 +44,15 @@ def veritabani_ortamini_izole_et(monkeypatch):
     """Geliştiricinin ortamında DATABASE_URL olsa bile testler gerçek veritabanına bağlanmaz."""
     import main
 
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.delenv("ISTATISTIK_AKTIF", raising=False)
-    main.get_hasta_deposu.cache_clear()
-    main.get_istatistik_deposu.cache_clear()
+    for ad in ("DATABASE_URL", "ISTATISTIK_AKTIF", "AUTH_AKTIF", "COOKIE_SECURE", "IP_HASH_ANAHTARI"):
+        monkeypatch.delenv(ad, raising=False)
+    onbellekler = (main.get_hasta_deposu, main.get_istatistik_deposu, main.get_kimlik_deposu)
+    for f in onbellekler:
+        f.cache_clear()
     yield
-    main.get_hasta_deposu.cache_clear()
-    main.get_istatistik_deposu.cache_clear()
-    main.app.dependency_overrides.pop(main.get_hasta_deposu, None)
-    main.app.dependency_overrides.pop(main.get_istatistik_deposu, None)
+    for f in onbellekler:
+        f.cache_clear()
+        main.app.dependency_overrides.pop(f, None)
 
 
 @pytest.fixture
@@ -91,4 +91,37 @@ def motor(sahte_csv, tmp_path) -> SutKuralMotoru:
 def ilacli_motor(sahte_csv) -> SutKuralMotoru:
     """Sahte CSV + gerçek sut_rules.json + gerçek ilac_kurallari.json."""
     return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=GERCEK_KURAL_YOLU,
+                          ilac_yolu=GERCEK_KURAL_YOLU.parent / "ilac_kurallari.json")
+
+
+def aktif_lab_kural_dosyasi(klasor: Path) -> Path:
+    """
+    Gerçek sut_rules.json'un kopyası; tüm required_lab_tests girişleri aktif (aktif alanı
+    silinir, varsayılan true). Gerçek dosyada HbA1c ve CRP 'aktif: false' (eczacı beyanı);
+    eşik/geçerlilik mekanizmasını sınayan testler bu kopyayla çalışır.
+    """
+    import json
+
+    veri = json.loads(GERCEK_KURAL_YOLU.read_text(encoding="utf-8"))
+    for grup in veri["drug_groups"]:
+        for test in grup.get("required_lab_tests", []):
+            test.pop("aktif", None)
+    yol = klasor / "sut_rules_aktif_lab.json"
+    yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+    # Tatil dosyası kural dosyasının yanında aranır
+    (klasor / "resmi_tatiller.json").write_bytes((PROJE_KLASORU / "resmi_tatiller.json").read_bytes())
+    return yol
+
+
+@pytest.fixture
+def lab_motor(sahte_csv, tmp_path) -> SutKuralMotoru:
+    """motor ile aynı (ilaç bazlı kurallar kapalı), ancak HbA1c/CRP lab testleri aktif."""
+    return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=aktif_lab_kural_dosyasi(tmp_path),
+                          ilac_yolu=tmp_path / "ilac_kurallari_yok.json")
+
+
+@pytest.fixture
+def ilacli_lab_motor(sahte_csv, tmp_path) -> SutKuralMotoru:
+    """ilacli_motor ile aynı, ancak HbA1c/CRP lab testleri aktif."""
+    return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=aktif_lab_kural_dosyasi(tmp_path),
                           ilac_yolu=GERCEK_KURAL_YOLU.parent / "ilac_kurallari.json")

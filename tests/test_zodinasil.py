@@ -189,8 +189,12 @@ def test_bilgi_yok_mesaji(ilacli_motor):
     ({"hasta_yasi": 70, "t_skoru": -1.5, "patolojik_kirik": False, **YOK}, "KESINTI_RISKI", None),
     # yaş 70, T -2,6: sekonder ne olursa olsun uygun
     ({"hasta_yasi": 70, "t_skoru": -2.6, "patolojik_kirik": False}, "UYGUN", None),
-    # yaş 60, T -2,8, kırık Yok: kalça kırığı Var olsaydı KMY aranmazdı
+    # Beklenti değişti (UYARI -> KESINTI_RISKI): yaş 60, T -2,8, kırık Yok, kalça Belirtilmedi.
+    # Kalça kırığı patolojik kırığın bir türü sayıldığından kırık Yok iken kalça da Yok çıkarılır.
     ({"hasta_yasi": 60, "t_skoru": -2.8, "patolojik_kirik": False, "sekonder_osteoporoz": False},
+     "KESINTI_RISKI", None),
+    # Kırık da Belirtilmedi ise kalça kırığı bilinmiyor kalır ve sonucu değiştirebilir
+    ({"hasta_yasi": 60, "t_skoru": -2.8, "sekonder_osteoporoz": False},
      "UYARI", "raporda patolojik kalça kırığı"),
     ({"hasta_yasi": 60, "t_skoru": -2.8, "patolojik_kirik": False, **YOK}, "KESINTI_RISKI", None),
     # yaş 60, T -3,2, ikisi de Belirtilmedi: her durumda uygun
@@ -204,10 +208,78 @@ def test_belirtilmedi_bilinmiyor_sayilir(ilacli_motor, ek, beklenen, eksik):
 
 
 def test_ikisi_de_belirtilmediyse_kesinti_cikmaz(ilacli_motor):
-    # Yaş 70, kırık Yok, T -1,5: sekonder Var olsaydı uygun, kalça Var olsaydı KMY aranmazdı
+    # Yaş 70, kırık Yok, T -1,5: sekonder Var olsaydı uygun -> UYARI.
+    # Beklenti değişti: kalça kırığı artık eksik listesinde değil; kırık Yok olduğu için Yok
+    # çıkarıldı (mesajda çıkarım notu var).
     sonuc = _kmy(ilacli_motor, hasta_yasi=70, patolojik_kirik=False, t_skoru=-1.5)
     assert sonuc.durum == "UYARI"
-    assert "sekonder osteoporoz" in sonuc.mesaj and "raporda patolojik kalça kırığı" in sonuc.mesaj
+    assert "eksik bilgi (sekonder osteoporoz)" in sonuc.mesaj
+    assert "kalça kırığı, patolojik kırık Yok olduğu için Yok sayıldı" in sonuc.mesaj
+
+
+# ------------------- Çıkarım: kalça kırığı patolojik kırığın bir türü (doğrulanacak)
+CIKARIM_KALCA_YOK = "kalça kırığı, patolojik kırık Yok olduğu için Yok sayıldı"
+CIKARIM_KIRIK_VAR = "patolojik kırık, kalça kırığı Var olduğu için Var sayıldı"
+
+
+def test_kirik_yok_kalca_yok_sayilir(ilacli_motor):
+    sonuc = _kmy(ilacli_motor, hasta_yasi=60, t_skoru=-2.8, patolojik_kirik=False, sekonder_osteoporoz=False)
+    assert sonuc.durum == "KESINTI_RISKI"
+    assert CIKARIM_KALCA_YOK in sonuc.mesaj
+    assert "kalça kırığı patolojik kırığın bir türü; doğrulanacak" in sonuc.mesaj
+
+
+def test_kalca_var_kirik_var_sayilir(ilacli_motor):
+    yanit = _z(ilacli_motor, hasta_yasi=60, t_skoru=-1.2, patolojik_kalca_kirigi_raporda=True)
+    sonuc = tek_kural(yanit, "KMY_SARTI")
+    assert sonuc.durum == "UYGUN"
+    assert "KMY şartı aranmaz" in sonuc.mesaj and CIKARIM_KIRIK_VAR in sonuc.mesaj
+    assert kurallar(yanit, "KMY_TARIHI") == []
+
+
+@pytest.mark.parametrize("ek", [{"hasta_yasi": 60, "t_skoru": -1.2}, {}, {"hasta_yasi": 80}])
+def test_kirik_yok_kalca_var_celiski_uyari(ilacli_motor, ek):
+    # 422 değil: istek kabul edilir, KMY_SARTI'nda UYARI (yaş 80 olsa da çelişki önce bildirilir)
+    yanit = _z(ilacli_motor, patolojik_kirik=False, patolojik_kalca_kirigi_raporda=True, **ek)
+    sonuc = tek_kural(yanit, "KMY_SARTI")
+    assert sonuc.durum == "UYARI"
+    assert "bilgiler çelişiyor: patolojik kırık Yok ama kalça kırığı Var" in sonuc.mesaj
+    assert SUT_4217_NOTU in sonuc.mesaj
+    # KMY gerekebileceği için tarih kartı yine üretilir
+    assert tek_kural(yanit, "KMY_TARIHI").durum == "UYGUN"
+
+
+def test_celiski_api_422_vermez(ilacli_motor):
+    from fastapi.testclient import TestClient
+    import main
+    main.app.dependency_overrides[main.get_motor] = lambda: ilacli_motor
+    try:
+        with TestClient(main.app) as istemci:
+            yanit = istemci.post("/api/v1/recete-analiz", json={
+                "ilac_adi": "Zodinasil 5 mg/100 ml", "icd_kodu": "E11.6", "hekim_brans": "Endokrinoloji",
+                "patolojik_kirik": False, "patolojik_kalca_kirigi_raporda": True})
+    finally:
+        main.app.dependency_overrides.clear()
+    assert yanit.status_code == 200
+    durumlar = {k["kural_kodu"]: k["durum"] for k in yanit.json()["kural_sonuclari"]}
+    assert durumlar["KMY_SARTI"] == "UYARI"
+
+
+@pytest.mark.parametrize("ek", [
+    {"patolojik_kirik": True, "patolojik_kalca_kirigi_raporda": None},   # kırık Var: kalça bilinemez
+    {"patolojik_kirik": True, "patolojik_kalca_kirigi_raporda": False},
+    {"patolojik_kirik": False, "patolojik_kalca_kirigi_raporda": False},  # zaten Yok: çıkarım yok
+])
+def test_cikarim_gerekmiyorsa_not_yok(ilacli_motor, ek):
+    mesaj = _kmy(ilacli_motor, hasta_yasi=60, t_skoru=-3.5, **ek).mesaj
+    assert "Çıkarım:" not in mesaj
+
+
+def test_kirik_var_kalca_bilinmiyorsa_kalca_belirsiz_kalir(ilacli_motor):
+    # Kırık Var ama kalça Belirtilmedi: kırık başka bir yerde olabilir, kalça çıkarılmaz.
+    # T -0,5 kırık eşiğini (-1) sağlamıyor; kalça Var olsaydı KMY aranmazdı -> UYARI
+    sonuc = _kmy(ilacli_motor, hasta_yasi=60, t_skoru=-0.5, patolojik_kirik=True, sekonder_osteoporoz=False)
+    assert sonuc.durum == "UYARI" and "raporda patolojik kalça kırığı" in sonuc.mesaj
 
 
 def test_sonucu_degistirmeyen_alan_listelenmez(ilacli_motor):

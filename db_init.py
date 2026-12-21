@@ -1,5 +1,6 @@
 """
-Veritabanı tablolarını oluşturur (patients, medical_reports, prescriptions).
+Veritabanı tablolarını oluşturur: patients, medical_reports, prescriptions, anonim istatistik
+sayaçları ve kimlik doğrulama tabloları (pharmacies, users, auth_sessions, audit_log).
 
 Kullanım:
     DATABASE_URL ortam değişkenini ayarlayın, sonra:  python db_init.py

@@ -78,3 +78,52 @@ CREATE TABLE stats_daily_rules (
     sayi         INT NOT NULL,
     PRIMARY KEY (tarih, ilac_grubu, genel_durum, kural_kodu, kural_durumu)
 );
+
+-- -----------------------------------------------------------------------------
+-- Kimlik doğrulama (AUTH_AKTIF=1 iken kullanılır). Zaman damgaları saat dilimsiz UTC.
+-- Düz şifre ve düz oturum belirteci SAKLANMAZ: password_hash argon2id özeti,
+-- token_hash SHA-256 özetidir. Genel kayıt yoktur; kullanıcılar kullanici_olustur.py
+-- ile eklenir. Medula kullanıcı adı/şifresi ya da başka Medula bilgisi için alan YOKTUR.
+-- -----------------------------------------------------------------------------
+CREATE TABLE pharmacies (
+    id         SERIAL PRIMARY KEY,
+    ad         VARCHAR(200) NOT NULL,
+    eczaci_adi VARCHAR(200),
+    il_ilce    VARCHAR(200),
+    telefon    VARCHAR(30),
+    created_at TIMESTAMP NOT NULL
+);
+
+CREATE TABLE users (
+    id              SERIAL PRIMARY KEY,
+    pharmacy_id     INT NOT NULL REFERENCES pharmacies(id),
+    email_lower     VARCHAR(254) NOT NULL UNIQUE,
+    password_hash   VARCHAR(255) NOT NULL,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    failed_attempts INT NOT NULL DEFAULT 0,
+    locked_until    TIMESTAMP,
+    last_login_at   TIMESTAMP,
+    created_at      TIMESTAMP NOT NULL
+);
+
+CREATE TABLE auth_sessions (
+    id           SERIAL PRIMARY KEY,
+    user_id      INT NOT NULL REFERENCES users(id),
+    token_hash   VARCHAR(64) NOT NULL UNIQUE,
+    created_at   TIMESTAMP NOT NULL,
+    last_seen_at TIMESTAMP NOT NULL,
+    expires_at   TIMESTAMP NOT NULL,
+    revoked      BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE INDEX ix_auth_sessions_user_id ON auth_sessions (user_id);
+
+-- Hasta kodu, reçete içeriği, şifre ya da e-posta metni YAZILMAZ.
+-- ip_hash: IP'nin anahtarlı (HMAC-SHA-256) özeti, düz IP değil.
+CREATE TABLE audit_log (
+    id      SERIAL PRIMARY KEY,
+    at      TIMESTAMP NOT NULL,
+    user_id INT REFERENCES users(id),
+    event   VARCHAR(50) NOT NULL,
+    ip_hash VARCHAR(64)
+);
