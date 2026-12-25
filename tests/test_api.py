@@ -329,16 +329,21 @@ class ArayuzSayfasi:
     """/arayuz yanıtı + bağladığı dış dosyalar.
     Beklenti değişti: CSP gereği satır içi betik/stil kaldırıldı; davranış /js/arayuz.js'te,
     stil /arayuz.css'te. Arayüz testleri sayfayı bu üçünün birleşik metni üzerinden denetler;
-    headers yalnızca HTML yanıtınındır."""
+    headers yalnızca HTML yanıtınındır.
+    Metinler satır sonundan bağımsız denetlenir: \\r\\n (Windows checkout) \\n'e çevrilir."""
+
+    @staticmethod
+    def _lf(metin: str) -> str:
+        return metin.replace("\r\n", "\n")
 
     def __init__(self, client):
         yanit = client.get("/arayuz")
         assert yanit.status_code == 200
-        self.html = yanit.text
+        self.html = self._lf(yanit.text)
         self.headers = yanit.headers
         ekler = [client.get(y) for y in ("/js/arayuz.js", "/arayuz.css")]
         assert all(e.status_code == 200 for e in ekler)
-        self.text = "\n".join([self.html] + [e.text for e in ekler])
+        self.text = "\n".join([self.html] + [self._lf(e.text) for e in ekler])
 
 
 @pytest.fixture

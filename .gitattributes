@@ -1,0 +1,24 @@
+# Satır sonları: depoda ve çalışma ağacında LF (core.autocrlf ayarından bağımsız).
+# Tanımsız uzantılar için Git kendi algılamasını kullanır.
+* text=auto
+
+*.py    text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.js    text eol=lf
+*.sql   text eol=lf
+*.txt   text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.toml  text eol=lf
+*.csv   text eol=lf
+*.ini   text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+
+# İkili dosyalar: satır sonu dönüşümü ve metin farkı yok
+*.xlsx  binary
+*.png   binary
+*.pdf   binary
