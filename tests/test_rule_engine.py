@@ -476,7 +476,12 @@ def test_grup_doz_alanlari_json_da_duruyor(motor):
 
 
 # ------------------------------------------------- Grup B: önceki ilaç şartı
-def test_grup_b_gecmis_ilac_bos(motor):
+# DEĞİŞİKLİK GEREKÇESİ (sürüm 2026.2): gerçek sut_rules.json'da GRUP_B önceki ilaç şartı
+# kapatıldı (SUT 4.2.1.C-1: DMARD aranır, diyabet grubu değil). Bu testler ONCEKI_ILAC
+# MEKANİZMASINI sınadığı için artık şartı açık kopya kural dosyasıyla (onceki_ilacli_lab_motor)
+# çalışır; beklentiler aynı. Gerçek dosyadaki yeni davranış tests/test_sut_2026_2.py'de.
+def test_grup_b_gecmis_ilac_bos(onceki_ilacli_lab_motor):
+    motor = onceki_ilacli_lab_motor
     yanit = motor.analiz_et(adalimumab_girdi())
 
     assert yanit.ilac_grubu == "GRUP_B_ROMATOLOJI"
@@ -486,8 +491,8 @@ def test_grup_b_gecmis_ilac_bos(motor):
     assert yanit.risk_seviyesi == "ORTA"
 
 
-def test_grup_b_120_gun_metformin_uygun(motor):
-    yanit = motor.analiz_et(adalimumab_girdi(
+def test_grup_b_120_gun_metformin_uygun(onceki_ilacli_lab_motor):
+    yanit = onceki_ilacli_lab_motor.analiz_et(adalimumab_girdi(
         gecmis_ilaclar=[{"ilac_adi": "Metformin 1000 mg", "kullanim_gun": 120}]
     ))
 
@@ -496,8 +501,8 @@ def test_grup_b_120_gun_metformin_uygun(motor):
     assert yanit.risk_seviyesi == "DUSUK"
 
 
-def test_grup_b_30_gun_metformin_yetersiz(motor):
-    yanit = motor.analiz_et(adalimumab_girdi(
+def test_grup_b_30_gun_metformin_yetersiz(onceki_ilacli_lab_motor):
+    yanit = onceki_ilacli_lab_motor.analiz_et(adalimumab_girdi(
         gecmis_ilaclar=[{"ilac_adi": "Metformin 1000 mg", "kullanim_gun": 30}]
     ))
 
@@ -506,8 +511,8 @@ def test_grup_b_30_gun_metformin_yetersiz(motor):
     assert yanit.risk_seviyesi == "YUKSEK"
 
 
-def test_grup_b_farkli_gruptan_ilac_sayilmaz(motor):
-    yanit = motor.analiz_et(adalimumab_girdi(
+def test_grup_b_farkli_gruptan_ilac_sayilmaz(onceki_ilacli_lab_motor):
+    yanit = onceki_ilacli_lab_motor.analiz_et(adalimumab_girdi(
         gecmis_ilaclar=[
             {"ilac_adi": "Parol 500 mg", "kullanim_gun": 200},
             {"ilac_adi": "Gliklazid 60 mg", "kullanim_gun": 60},

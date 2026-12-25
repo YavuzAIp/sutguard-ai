@@ -44,7 +44,8 @@ def test_saglik_kontrolu(client):
     assert govde["atlanan_kayit_sayisi"] == 0
     assert govde["servis"] == "SUTGuard AI" and govde["durum"] == "calisiyor"
     assert govde["ilac_grubu_sayisi"] == 3
-    assert govde["kural_versiyonu"] == "2026.1"
+    # DEĞİŞİKLİK GEREKÇESİ: kural dosyası SUT RG 12/12/2026-33458 metnine göre 2026.2'ye geçti
+    assert govde["kural_versiyonu"] == "2026.2"
 
 
 def test_gecerli_istek(client):

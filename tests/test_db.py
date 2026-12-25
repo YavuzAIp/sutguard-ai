@@ -117,9 +117,12 @@ def test_depo_veritabani_hatasini_sarmalar(engine, depo):
 
 
 # ------------------------------------------------------- Kural motoru entegrasyonu
-def test_hasta_kodu_ile_gecmis_doldurulur(motor, depo):
-    # Not: sut_rules.json'daki önceki ilaç şartı şu an yer tutucu (GRUP_A_DIABET, 90 gün);
-    # bu yüzden 120 gün Metformin şartı karşılıyor. Kural değişince beklenti de değişmeli.
+def test_hasta_kodu_ile_gecmis_doldurulur(onceki_ilacli_motor, depo):
+    # DEĞİŞİKLİK GEREKÇESİ (sürüm 2026.2): gerçek sut_rules.json'da GRUP_B önceki ilaç şartı
+    # kapatıldı (SUT 4.2.1.C-1: DMARD aranır). Bu test geçmişin veritabanından doldurulup
+    # ONCEKI_ILAC'a ulaştığını sınadığı için şartı açık kopya kural dosyasıyla çalışır
+    # (eski yer tutucu: GRUP_A_DIABET, 90 gün); beklentiler aynı.
+    motor = onceki_ilacli_motor
     yanit = motor.analiz_et(adalimumab_girdi(hasta_kodu="HASTA-0001"), gecmis_kaynagi=depo.ilac_gecmisi)
 
     hasta = tek_kural(yanit, "HASTA_GECMIS")
@@ -129,7 +132,9 @@ def test_hasta_kodu_ile_gecmis_doldurulur(motor, depo):
     assert "120 gün" in tek_kural(yanit, "ONCEKI_ILAC").mesaj
 
 
-def test_elle_gecmis_ilaclar_onceliklidir(motor):
+def test_elle_gecmis_ilaclar_onceliklidir(onceki_ilacli_motor):
+    # DEĞİŞİKLİK GEREKÇESİ: yukarıdakiyle aynı (önceki ilaç şartı açık kopya kural dosyası).
+    motor = onceki_ilacli_motor
     cagrilar = []
 
     def kaynak(kod):
@@ -259,7 +264,9 @@ def test_api_analiz_hasta_kodu_ile(db_client):
     govde = db_client.post("/api/v1/recete-analiz", json=istek).json()
     durumlar = {k["kural_kodu"]: k["durum"] for k in govde["kural_sonuclari"]}
     assert durumlar["HASTA_GECMIS"] == "UYGUN"
-    assert durumlar["ONCEKI_ILAC"] == "UYGUN"
+    # DEĞİŞİKLİK GEREKÇESİ (sürüm 2026.2): GRUP_B önceki ilaç şartı gerçek kural dosyasında
+    # kapatıldı (SUT 4.2.1.C-1), bu yüzden ONCEKI_ILAC kartı artık üretilmez (eskiden UYGUN'du).
+    assert "ONCEKI_ILAC" not in durumlar
     assert govde["genel_durum"] == "UYGUN"
 
 

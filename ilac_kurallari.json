@@ -63,8 +63,9 @@
         "t_esik_patolojik_kirik": -1.0,
         "t_esik_kiriksiz_yas_esigi_ve_uzeri": -2.5,
         "t_esik_kiriksiz_yas_esigi_alti": -3.0,
-        "t_esik_kiriksiz_yas_esigi_alti_not": "-3 değeri doğrulanacak",
+        "t_esik_kiriksiz_yas_esigi_alti_not": "SUT 4.2.17.A (4)c ile doğrulandı (RG 12/12/2026 metni); eczacı onayı bekliyor. Not: KMY_SARTI kartındaki 'değeri doğrulanacak' ifadesi rule_engine.py içinde sabit metin, bu sürümde değiştirilmedi.",
         "t_esik_sekonder_osteoporoz": -1.0,
+        "t_esik_sekonder_osteoporoz_not": "RG 12/12/2026-33458: antiretroviral kullanan HIV sekonder osteoporoz listesine eklendi (SUT 4.2.17.A). Motorda sekonder osteoporoz yalnızca evet/hayır girdisi (sekonder_osteoporoz); ICD/koşul ayrımı desteklenmiyor, eczacı bu durumda 'Var' girer. Eczacı onayı bekliyor.",
         "kmy_gecerlilik_yil": 2
       },
       "not": "eczacı beyanı + SUT 4.2.17 metni, resmi sürümle doğrulanacak"

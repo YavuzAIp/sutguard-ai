@@ -1,5 +1,7 @@
 {
-  "sut_rules_version": "2026.1",
+  "sut_rules_version": "2026.2",
+  "sut_metni": "SUT metni: RG 12/12/2026-33458 sürümü",
+  "sut_metni_not": "Sürüm 2026.2: proje sahibinin SUT 4.2 karşılaştırmasına göre güncellendi; yeni değerler eczacı onayı bekliyor.",
   "recete_gecerlilik_is_gunu": 4,
   "recete_gecerlilik_not": "eczacı beyanı, SUT ile doğrulanmadı",
   "gun_sayimi_baslangici": "ayni_gun_dahil",
@@ -24,6 +26,7 @@
       "required_doctor_specialties": [],
       "required_doctor_specialties_not": "SUT 4.2.38 (1), doğrulanacak; analog insülin ve pioglitazon için branş kısıtı ilaç bazlı tanımlanacak",
       "max_daily_dose": 2,
+      "max_daily_dose_not": "SUT dayanağı yok (eczacı beyanı); motor bu alanı okumuyor, doz ilaç bazlı tanımlarda (ilac_kurallari.json). Eczacı onayı bekliyor.",
       "max_prescription_days": 90,
       "required_lab_tests": [
         {
@@ -58,11 +61,14 @@
       "group_code": "GRUP_B_ROMATOLOJI",
       "group_name": "Biyolojik Ajanlar ve Anti-TNF",
       "drug_keywords": [
-        "adalimumab", "etanersept", "etanercept", "infliksimab", "infliximab", "golimumab"
+        "adalimumab", "etanersept", "etanercept", "infliksimab", "infliximab", "golimumab",
+        "certolizumab", "sertolizumab"
       ],
+      "drug_keywords_not": "certolizumab, sertolizumab (etkin madde): SUT 4.2.1.C-1 biyolojik ajanlar, RG 12/12/2026-33458; eczacı onayı bekliyor.",
       "allowed_icd_prefixes": ["M05", "M06", "M07", "M08", "M45", "L40", "K50", "K51"],
       "required_doctor_specialties": ["Romatoloji", "Fiziksel Tıp ve Rehabilitasyon"],
       "max_daily_dose": 1,
+      "max_daily_dose_not": "SUT dayanağı yok (eczacı beyanı); motor bu alanı okumuyor. Eczacı onayı bekliyor.",
       "max_prescription_days": 30,
       "required_lab_tests": [
         {
@@ -76,9 +82,8 @@
         }
       ],
       "clinical_warnings": [],
-      "previous_medication_required": true,
-      "previous_medication_group": "GRUP_A_DIABET",
-      "previous_medication_days": 90
+      "previous_medication_required": false,
+      "previous_medication_not": "Kapatıldı: eski yer tutucu (GRUP_A_DIABET, 90 gün) yanlıştı. SUT 4.2.1.C-1: önceden denenmiş DMARD aranır, diyabet grubu değil; DMARD grubu tanımlanınca bağlanacak. Eczacı onayı bekliyor."
     },
     {
       "group_code": "GRUP_C_STATIN",
@@ -87,6 +92,7 @@
       "allowed_icd_prefixes": ["E78", "I20", "I21", "I25", "I63"],
       "required_doctor_specialties": [],
       "max_daily_dose": 1,
+      "max_daily_dose_not": "SUT dayanağı yok (eczacı beyanı); motor bu alanı okumuyor. Eczacı onayı bekliyor.",
       "max_prescription_days": 90,
       "rapor_gerekli": true,
       "rapor_gerekli_not": "eczacı beyanı, SUT ile doğrulanmadı",
@@ -105,7 +111,8 @@
         ],
         "yuksek_risk_ldl_buyuktur": 70,
         "olcum_araligi_min_gun": 7,
-        "not": "eczacı beyanı + SUT 4.2.28 metni, resmi sürümle doğrulanacak"
+        "not": "eczacı beyanı + SUT 4.2.28 metni, resmi sürümle doğrulanacak",
+        "risk_faktoru_not": "SUT 4.2.28.A, RG 12/12/2026-33458: ek risk faktörlerine 'antiretroviral kullanan HIV' eklendi. Motor desteği yok: risk_faktoru_sayisi girdisi 0-3 arası ve yalnızca hipertansiyon, ailede erken kardiyovasküler hastalık, 65 yaş ve üzeri için tanımlı; dördüncü faktör sayılamıyor. Eczacı onayı bekliyor."
       },
       "clinical_warnings": [
         {

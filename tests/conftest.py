@@ -123,6 +123,45 @@ def lab_motor(sahte_csv, tmp_path) -> SutKuralMotoru:
                           ilac_yolu=tmp_path / "ilac_kurallari_yok.json")
 
 
+def onceki_ilac_kural_dosyasi(klasor: Path, aktif_lab: bool = False) -> Path:
+    """
+    Gerçek sut_rules.json'un kopyası; GRUP_B_ROMATOLOJI'de önceki ilaç şartı AÇIK (eski yer
+    tutucu: GRUP_A_DIABET, 90 gün). Sürüm 2026.2'de gerçek dosyada bu şart kapatıldı (SUT
+    4.2.1.C-1: DMARD aranır, diyabet grubu değil). ONCEKI_ILAC mekanizmasını (gün toplama,
+    hasta geçmişi entegrasyonu) sınayan testler bu kopyayla çalışır.
+    aktif_lab=True: lab testleri de aktif (test_rule_engine.py'deki motor = lab_motor eşleniği).
+    """
+    import json
+
+    veri = json.loads(GERCEK_KURAL_YOLU.read_text(encoding="utf-8"))
+    for grup in veri["drug_groups"]:
+        if aktif_lab:
+            for test in grup.get("required_lab_tests", []):
+                test.pop("aktif", None)
+        if grup["group_code"] == "GRUP_B_ROMATOLOJI":
+            grup.update(previous_medication_required=True, previous_medication_group="GRUP_A_DIABET",
+                        previous_medication_days=90)
+    yol = klasor / "sut_rules_onceki_ilac.json"
+    yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+    (klasor / "resmi_tatiller.json").write_bytes((PROJE_KLASORU / "resmi_tatiller.json").read_bytes())
+    return yol
+
+
+@pytest.fixture
+def onceki_ilacli_motor(sahte_csv, tmp_path) -> SutKuralMotoru:
+    """motor ile aynı, ancak GRUP_B'de önceki ilaç şartı açık (mekanizma testleri için)."""
+    return SutKuralMotoru(csv_yolu=sahte_csv, kural_yolu=onceki_ilac_kural_dosyasi(tmp_path),
+                          ilac_yolu=tmp_path / "ilac_kurallari_yok.json")
+
+
+@pytest.fixture
+def onceki_ilacli_lab_motor(sahte_csv, tmp_path) -> SutKuralMotoru:
+    """onceki_ilacli_motor + HbA1c/CRP lab testleri aktif."""
+    return SutKuralMotoru(csv_yolu=sahte_csv,
+                          kural_yolu=onceki_ilac_kural_dosyasi(tmp_path, aktif_lab=True),
+                          ilac_yolu=tmp_path / "ilac_kurallari_yok.json")
+
+
 @pytest.fixture
 def ilacli_lab_motor(sahte_csv, tmp_path) -> SutKuralMotoru:
     """ilacli_motor ile aynı, ancak HbA1c/CRP lab testleri aktif."""
