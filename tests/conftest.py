@@ -49,7 +49,8 @@ def veritabani_ortamini_izole_et(monkeypatch):
                "ASISTAN_MODEL", "ORTAM", "TRUSTED_PROXY_IPS"):
         monkeypatch.delenv(ad, raising=False)
     onbellekler = (main.get_hasta_deposu, main.get_istatistik_deposu, main.get_kimlik_deposu,
-                   main.get_veri_kaynagi, main.get_asistan, main.get_ortam, main.get_guvenilen_vekiller)
+                   main.get_veri_kaynagi, main.get_asistan, main.get_ortam, main.get_guvenilen_vekiller,
+                   main.get_ek4a_deposu)
     for f in onbellekler:
         f.cache_clear()
     yield

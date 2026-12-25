@@ -35,6 +35,7 @@ from auth import (
     kimlik_deposu_ortamdan,
 )
 from db import HastaDeposu, depo_ortamdan
+from ek4a import ARAMA_EN_FAZLA, Ek4aDeposu, Ek4aHatasi, ek4a_deposu_ortamdan
 from istatistik import (
     IstatistikDeposu,
     IstatistikHatasi,
@@ -48,6 +49,7 @@ from schemas import (
     AsistanSorusu,
     AsistanYaniti,
     BenYaniti,
+    Ek4aAramaYaniti,
     GirisIstegi,
     HastaGecmisSorgu,
     HastaGecmisYaniti,
@@ -95,6 +97,8 @@ AUTH_ONEKI = "/api/v1/auth/"
 MEDULA_ONEKI = "/api/v1/medula/"
 HASTA_ONEKI = "/api/v1/hasta/"
 ASISTAN_ONEKI = "/api/v1/asistan/"
+ILAC_ONEKI = "/api/v1/ilac/"
+ILAC_ARAMA_EN_UZUN = 80
 KORUMALI_SAYFALAR = frozenset({"/arayuz", "/hesap"})
 GUVENLI_YONTEMLER = frozenset({"GET", "HEAD", "OPTIONS"})
 CSRF_BASLIGI = "x-requested-with"
@@ -158,6 +162,12 @@ def get_asistan() -> Optional[EczaciAsistani]:
     """ASISTAN_MOD=kapali (varsayılan): None. sahte: ağsız sabit yanıt. llm: AUTH_AKTIF=1 ve
     sağlayıcı ortam değişkenleri şart. Tanımsız değer ya da eksik koşul: açılış hatası."""
     return asistan_ortamdan()
+
+
+@lru_cache(maxsize=1)
+def get_ek4a_deposu() -> Optional[Ek4aDeposu]:
+    """DATABASE_URL tanımlı değilse None: ilaç araması 503 döner."""
+    return ek4a_deposu_ortamdan()
 
 
 def _kimlik_deposu() -> Optional[KimlikDeposu]:
@@ -270,9 +280,9 @@ async def guvenlik_katmani(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def dogrulama_hatasi(request: Request, hata: RequestValidationError):
-    """Auth, Medula, hasta ve asistan uç noktalarında 422 yanıtı girilen değeri (şifre, reçete no,
-    hasta kodu, şikayet metni) geri yazmaz."""
-    if not request.url.path.startswith((AUTH_ONEKI, MEDULA_ONEKI, HASTA_ONEKI, ASISTAN_ONEKI)):
+    """Auth, Medula, hasta, asistan ve ilaç arama uç noktalarında 422 yanıtı girilen değeri (şifre,
+    reçete no, hasta kodu, şikayet metni, arama metni) geri yazmaz."""
+    if not request.url.path.startswith((AUTH_ONEKI, MEDULA_ONEKI, HASTA_ONEKI, ASISTAN_ONEKI, ILAC_ONEKI)):
         return await request_validation_exception_handler(request, hata)
     detay = [{k: v for k, v in h.items() if k not in ("input", "ctx", "url")} for h in hata.errors()]
     return JSONResponse(status_code=422, content={"detail": detay})
@@ -363,6 +373,23 @@ def hasta_gecmisi(
     if gecmis is None:
         raise HTTPException(status_code=404, detail="Sentetik hasta kaydı bulunamadı.")
     return HastaGecmisYaniti(hasta_kodu=kod.strip().upper(), gecmis_ilaclar=gecmis)
+
+
+@app.get("/api/v1/ilac/ara", response_model=Ek4aAramaYaniti)
+def ilac_ara(
+    q: Annotated[str, Query(min_length=1, max_length=ILAC_ARAMA_EN_UZUN,
+                            description="İlaç adı ya da barkod (hasta bilgisi yazılmaz)")],
+    limit: Annotated[int, Query(ge=1, le=ARAMA_EN_FAZLA)] = 10,
+    ek4a_deposu: Optional[Ek4aDeposu] = Depends(get_ek4a_deposu),
+) -> Ek4aAramaYaniti:
+    """EK-4/A ilaç ana tablosunda arama: barkod tam eşleşmesi önce, sonra ad. Pasiflenmiş
+    kayıtlar pasif=true ile döner. AUTH_AKTIF=1 iken oturum gerekir (güvenlik katmanı)."""
+    if ek4a_deposu is None:
+        raise HTTPException(status_code=503, detail="Veritabanı yapılandırılmamış (DATABASE_URL tanımlı değil).")
+    try:
+        return Ek4aAramaYaniti(sonuclar=ek4a_deposu.ek4a_ara(q, limit))
+    except Ek4aHatasi:
+        raise HTTPException(status_code=503, detail="EK-4/A tablosuna ulaşılamadı.")
 
 
 @app.get("/api/v1/kaynak/durum", response_model=KaynakDurumu)

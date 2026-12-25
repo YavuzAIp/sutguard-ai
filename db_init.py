@@ -1,6 +1,7 @@
 """
 Veritabanı tablolarını oluşturur: patients, medical_reports, prescriptions, anonim istatistik
-sayaçları ve kimlik doğrulama tabloları (pharmacies, users, auth_sessions, audit_log).
+sayaçları, kimlik doğrulama tabloları (pharmacies, users, auth_sessions, audit_log) ve EK-4/A
+ilaç ana tablosu (ek4a_ilac, ek4a_surum; doldurmak için ek4a_yukle.py).
 
 Kullanım:
     DATABASE_URL ortam değişkenini ayarlayın, sonra:  python db_init.py

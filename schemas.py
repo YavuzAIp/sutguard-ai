@@ -245,6 +245,24 @@ class AsistanDurumu(BaseModel):
     mod: Literal["kapali", "sahte", "llm"]
 
 
+class Ek4aAramaKaydi(BaseModel):
+    """EK-4/A arama sonucu (yalnızca ilaç bilgisi; hasta verisi yok, etkin madde yok)."""
+
+    barkod: str
+    ilac_adi: str
+    kamu_no: Optional[str] = None
+    esdeger_grup: Optional[str] = None
+    indirim_durumu: Optional[str] = None
+    pasiflenme_tarihi: Optional[date] = None
+    pasif: bool = Field(description="Pasiflenme tarihi bugün ya da daha önce")
+    liste_surumu: str
+    eslesme: Literal["barkod", "ad"]
+
+
+class Ek4aAramaYaniti(BaseModel):
+    sonuclar: List[Ek4aAramaKaydi]
+
+
 class KaynakDurumu(BaseModel):
     """GET /api/v1/kaynak/durum yanıtı: yalnızca veri kaynağı modu."""
 

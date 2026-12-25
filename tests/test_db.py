@@ -312,10 +312,15 @@ def test_tablolar_drugs_icd_yok(engine):
     # Hasta tabloları + iki anonim istatistik sayacı (tests/test_istatistik.py). drugs/icd10_codes yok.
     # Beklenti değişti: kimlik doğrulama için pharmacies, users, auth_sessions, audit_log eklendi
     # (tests/test_auth.py). Medula bilgisi için tablo yok.
-    assert set(inspect(engine).get_table_names()) == {
+    # Beklenti değişti: EK-4/A ilaç ana tablosu (ek4a_ilac, ek4a_surum) eklendi (tests/test_ek4a.py).
+    # Bu bir başvuru listesidir; hasta/reçete tablolarıyla FK bağı yoktur, eski "drugs" tablosu
+    # (prescriptions.barcode -> drugs FK) geri gelmedi.
+    tablolar = set(inspect(engine).get_table_names())
+    assert tablolar == {
         "patients", "medical_reports", "prescriptions", "stats_daily_outcomes", "stats_daily_rules",
-        "pharmacies", "users", "auth_sessions", "audit_log",
+        "pharmacies", "users", "auth_sessions", "audit_log", "ek4a_ilac", "ek4a_surum",
     }
+    assert "drugs" not in tablolar and "icd10_codes" not in tablolar
 
 
 def test_tc_check_kisiti_gercek_tc_bicimini_reddeder(engine):

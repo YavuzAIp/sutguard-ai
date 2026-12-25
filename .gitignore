@@ -29,3 +29,6 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Resmi ilac listeleri (buyuk, surum surum degisir): GitHub'a gonderilmez
+veri/

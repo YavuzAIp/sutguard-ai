@@ -127,3 +127,44 @@ CREATE TABLE audit_log (
     event   VARCHAR(50) NOT NULL,
     ip_hash VARCHAR(64)
 );
+
+-- -----------------------------------------------------------------------------
+-- EK-4/A ilaç ana tablosu (SGK "Bedeli Ödenecek İlaçlar Listesi"). HASTA VERİSİ YOK.
+-- ek4a_yukle.py ile doldurulur. barkod metindir (baştaki sıfır / bilimsel gösterim sorunu yok).
+-- ilac_adi_normal: Türkçe harfler ASCII'ye çevrilmiş, küçük harf (unaccent gerekmez).
+-- etken_madde EK-4/A'da yoktur; addan tahmin edilmez, NULL kalır.
+-- Kural motoru bu tabloyu okumaz.
+-- -----------------------------------------------------------------------------
+CREATE TABLE ek4a_ilac (
+    id                       SERIAL PRIMARY KEY,
+    kamu_no                  VARCHAR(30),
+    barkod                   VARCHAR(20) NOT NULL UNIQUE,
+    ilac_adi                 TEXT NOT NULL,
+    ilac_adi_ham             TEXT,
+    ilac_adi_normal          TEXT NOT NULL,
+    eski_barkodlar           JSONB,
+    esdeger_grup             VARCHAR(100),
+    terapotik_referans_grubu VARCHAR(100),
+    ilk_giris_tarihi         DATE,
+    liste_giris_tarihi       DATE,
+    aktiflenme_tarihi        DATE,
+    pasiflenme_tarihi        DATE,
+    tarih_ham                JSONB,
+    indirim_durumu           VARCHAR(100),
+    fiyat_dilimleri          JSONB,
+    ozel_iskonto             VARCHAR(50),
+    eczaci_iskonto           VARCHAR(50),
+    etken_madde              TEXT,
+    liste_surumu             VARCHAR(10) NOT NULL,
+    yuklenme_zamani          TIMESTAMP NOT NULL
+);
+
+CREATE INDEX ix_ek4a_ilac_ilac_adi_normal ON ek4a_ilac (ilac_adi_normal);
+CREATE INDEX ix_ek4a_ilac_liste_surumu ON ek4a_ilac (liste_surumu);
+
+CREATE TABLE ek4a_surum (
+    surum            VARCHAR(10) PRIMARY KEY,
+    kaynak_dosya_adi VARCHAR(255) NOT NULL,
+    yuklenme_zamani  TIMESTAMP NOT NULL,
+    satir_sayisi     INT NOT NULL
+);

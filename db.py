@@ -17,6 +17,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    JSON,
     Integer,
     String,
     Text,
@@ -26,6 +27,7 @@ from sqlalchemy import (
     select,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import declarative_base
@@ -160,6 +162,47 @@ class AuditLog(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     event = Column(String(50), nullable=False)
     ip_hash = Column(String(64))
+
+
+# ------------------------------------------------------------ EK-4/A ilaç ana tablosu
+# SGK "Bedeli Ödenecek İlaçlar Listesi". Hasta verisi YOK. ek4a_yukle.py ile doldurulur.
+# etken_madde EK-4/A'da bulunmaz; addan tahmin edilmez, NULL kalır (ileride TİTCK verisi).
+JSON_SUTUN = JSON().with_variant(JSONB(), "postgresql")
+
+
+class Ek4aIlac(Base):
+    __tablename__ = "ek4a_ilac"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kamu_no = Column(String(30))
+    barkod = Column(String(20), nullable=False, unique=True)  # metin: baştaki sıfır kaybolmaz
+    ilac_adi = Column(Text, nullable=False)  # boşlukları tek boşluğa indirilmiş
+    ilac_adi_ham = Column(Text)  # dosyadaki hali (satır sonu dahil)
+    ilac_adi_normal = Column(Text, nullable=False, index=True)  # ASCII + küçük harf (arama)
+    eski_barkodlar = Column(JSON_SUTUN)  # metin listesi
+    esdeger_grup = Column(String(100))
+    terapotik_referans_grubu = Column(String(100))
+    ilk_giris_tarihi = Column(Date)  # giriş hücresinde birden fazla tarih varsa İLKİ
+    liste_giris_tarihi = Column(Date)  # ... ve SONUNCUSU (geçerli tarih)
+    aktiflenme_tarihi = Column(Date)
+    pasiflenme_tarihi = Column(Date)
+    tarih_ham = Column(JSON_SUTUN)  # çok tarihli/çözülemeyen tarih hücrelerinin ham metni
+    indirim_durumu = Column(String(100))
+    fiyat_dilimleri = Column(JSON_SUTUN)  # başlıklar olduğu gibi + değerler
+    ozel_iskonto = Column(String(50))
+    eczaci_iskonto = Column(String(50))
+    etken_madde = Column(Text)
+    liste_surumu = Column(String(10), nullable=False, index=True)  # ör. 2026-10-02
+    yuklenme_zamani = Column(DateTime, nullable=False)
+
+
+class Ek4aSurum(Base):
+    __tablename__ = "ek4a_surum"
+
+    surum = Column(String(10), primary_key=True)
+    kaynak_dosya_adi = Column(String(255), nullable=False)  # yalnız dosya adı, yol değil
+    yuklenme_zamani = Column(DateTime, nullable=False)
+    satir_sayisi = Column(Integer, nullable=False)
 
 
 def hasta_kodu_normalize(kod: str) -> str:

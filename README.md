@@ -73,7 +73,7 @@ ve T.C. sütunu yalnızca `0` ile başlayan (geçerli olamayan) sahte değer kab
 ```bash
 # Bağlantı adresi yalnızca ortam değişkeninden okunur; koda veya depoya yazmayın.
 # Windows PowerShell:  $env:DATABASE_URL = "postgresql://KULLANICI:ŞİFRE@SUNUCU:5432/VERITABANI"
-python db_init.py          # patients, medical_reports, prescriptions tablolarını oluşturur
+python db_init.py          # tüm tabloları oluşturur (hasta, istatistik, kimlik, EK-4/A)
 python seed_sentetik.py    # 30 sentetik hasta (random.seed(42)); --sifirla ile yeniden yükler
 ```
 
@@ -222,6 +222,56 @@ listesidir. İlaç bilgisini KÜB/KT'den doğrulayın; karar eczacıya aittir."
   modelden değil yalnızca KÜB'den alınır ve eczacı onayıyla; `asistan_kurallari.json` ve sistem
   istemi eczacı tarafından gözden geçirilir.
 
+### EK-4/A ilaç ana tablosu
+
+SGK EK-4/A "Bedeli Ödenecek İlaçlar Listesi" `ek4a_ilac` tablosuna yüklenir; liste
+sürümleri `ek4a_surum` tablosunda tutulur. Tabloda **hasta verisi yoktur**: yalnızca ilaç adı,
+barkod ve liste bilgileri.
+
+- **Dosya nereden alınır:** SGK internet sitesindeki Duyurular bölümünde yayımlanan güncel EK-4/A
+  listesi (xlsx). Dosyayı `veri/` klasörüne koyun. Bu klasör `.gitignore`'dadır, gerçek liste
+  depoya girmez.
+- **Yükleme** (önce `pip install -r requirements.txt`; `openpyxl` yalnızca yükleyicide gerekir):
+
+  ```bash
+  # Önce kuru çalıştırma: veritabanına yazmaz, yalnızca sayıları gösterir
+  # (satır, çözülemeyen tarih, boş/yinelenen barkod). DATABASE_URL gerekmez.
+  python ek4a_yukle.py veri/ek4a_2026-10-02.xlsx --surum 2026-10-02 --kuru-calistir
+  # Yükleme (DATABASE_URL gerekir; tablolar yoksa oluşturulur)
+  python ek4a_yukle.py veri/ek4a_2026-10-02.xlsx --surum 2026-10-02
+  ```
+
+- **Sürüm güncelleme:** yeni liste yayımlanınca:
+  1. Dosyayı `veri/` klasörüne koyun.
+  2. Önce `--kuru-calistir` ile sayılara bakın.
+  3. Yeni `--surum` (liste tarihi, `YYYY-AA-GG`) ile yükleyin.
+
+  Yükleme tek işlemdir: hata olursa hiçbir satır yazılmaz. Aynı barkod güncellenir (upsert).
+  Yeni listede olmayan eski kayıtlar **silinmez**. Bunların sayısı, eski `liste_surumu`
+  değerleriyle birlikte çıktıda gösterilir. Çıktıda ilaç adları listelenmez.
+- **Ayrıştırma kuralları:**
+  - Bir tarih hücresinde birden fazla tarih varsa (ör. `01.04.2020` ve `11.05.2023`) sonuncusu
+    geçerli sayılır. Listeye giriş için ilki ayrıca `ilk_giris_tarihi` alanına yazılır.
+  - Çözülemeyen tarih NULL olur; ham metin `tarih_ham` alanında kalır.
+  - Barkod metin olarak saklanır.
+  - İndirim durumu metnindeki fazla boşluklar silinir.
+  - Fiyat dilimi başlıkları olduğu gibi `fiyat_dilimleri` alanında saklanır; aralık eşikleri
+    kodda sabit değildir.
+- **Etkin madde neden NULL:** EK-4/A'da etkin madde sütunu yoktur. İlaç adından tahmin etmek
+  yanlış eşleşme riski taşıdığı için `etken_madde` boş bırakılır; ileride TİTCK verisiyle
+  doldurulacak.
+- **Arama:** `GET /api/v1/ilac/ara?q=...&limit=10`.
+  - Önce barkodun tam eşleşmesi gelir, sonra adında sorgudaki tüm kelimeleri içeren kayıtlar.
+  - Türkçe karakterli ve karaktersiz yazım aynı sonucu verir.
+  - Pasiflenme tarihi geçmiş kayıtlar `pasif: true` ile döner.
+  - `q` en fazla 80 karakter, `limit` 1–50 olabilir.
+  - `AUTH_AKTIF=1` iken oturum gerekir.
+  - 422 yanıtı girilen değeri geri yazmaz.
+  - **Hasta bilgisi arama kutusuna yazılmaz:** sorgu URL'de taşındığı için erişim günlüğüne
+    düşebilir.
+- **Kural motoru bu tabloyu kullanmaz.** `sut_rules.json`'daki `ek4a_kontrol` (`aktif: false`)
+  yalnızca ileride eklenecek kontrolün yapılandırma notudur; motor bu anahtarı okumaz.
+
 ### Günlükler ve URL'ler
 
 - Hasta kodu ve reçete numarası hiçbir uç noktada URL yolunda ya da sorgu parametresinde
@@ -337,6 +387,9 @@ schemas.py            Pydantic istek/yanıt şemaları
 db.py                 İsteğe bağlı veritabanı: SQLAlchemy modelleri ve HastaDeposu (repository)
 db_init.py            Veritabanı tablolarını oluşturur (DATABASE_URL gerekir)
 istatistik.py         Anonim kural istatistiği: kayıt (sayaç) ve maskeli özet
+ek4a.py               EK-4/A hücre ayrıştırma, ad/barkod normalizasyonu ve ilaç araması (hasta verisi yok)
+ek4a_yukle.py         EK-4/A xlsx yükleyici: kuru çalıştırma, tek işlemde upsert (openpyxl gerekir)
+veri/                 Gerçek resmi listeler (EK-4/A xlsx); .gitignore'da, depoya girmez
 seed_sentetik.py      30 sentetik hasta ve ilaç geçmişi yükler (yer tutucu veri)
 schema.sql            PostgreSQL şeması (db.py ile birebir; elle kurulum/inceleme için)
 sut_rules.json        İlaç grupları ve kural parametreleri (eşikler, süreler, izinli tanı/branşlar)

@@ -2,6 +2,10 @@
   "sut_rules_version": "2026.2",
   "sut_metni": "SUT metni: RG 12/12/2026-33458 sürümü",
   "sut_metni_not": "Sürüm 2026.2: proje sahibinin SUT 4.2 karşılaştırmasına göre güncellendi; yeni değerler eczacı onayı bekliyor.",
+  "ek4a_kontrol": {
+    "aktif": false,
+    "not": "EK-4/A listesinde olmayan veya pasiflenmiş ilaç için UYARI; ilaç adı eşleşmesi eczacıyla doğrulanacak, pasif tarihin ödeme etkisi eczacıyla doğrulanacak"
+  },
   "recete_gecerlilik_is_gunu": 4,
   "recete_gecerlilik_not": "eczacı beyanı, SUT ile doğrulanmadı",
   "gun_sayimi_baslangici": "ayni_gun_dahil",
