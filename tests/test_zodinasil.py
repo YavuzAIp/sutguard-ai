@@ -43,7 +43,10 @@ def test_giris_alanlari(ilacli_motor):
     assert (k["kmy_aranmayan_yas"], k["yas_esigi"], k["kmy_gecerlilik_yil"]) == (75, 65, 2)
     assert (k["t_esik_patolojik_kirik"], k["t_esik_kiriksiz_yas_esigi_ve_uzeri"],
             k["t_esik_kiriksiz_yas_esigi_alti"], k["t_esik_sekonder_osteoporoz"]) == (-1.0, -2.5, -3.0, -1.0)
-    assert "doğrulanacak" in k["t_esik_kiriksiz_yas_esigi_alti_not"]
+    # Beklenti değişti (motor Aşama 4): not artık KMY_SARTI kartına yazılan kaynak metni;
+    # 'doğrulanacak' yerine SUT 4.2.17.A (4)c atfı ve onay etiketi aranır.
+    assert "SUT 4.2.17.A (4)c" in k["t_esik_kiriksiz_yas_esigi_alti_not"]
+    assert "eczacı onayı bekliyor" in k["t_esik_kiriksiz_yas_esigi_alti_not"]
 
 
 def test_yalniz_zodinasil_kmy_sartli(ilacli_motor):
@@ -168,9 +171,12 @@ def test_kalca_kirigi_kmy_aranmaz(ilacli_motor):
 
 def test_65_alti_esik_dogrulanacak_notu(ilacli_motor):
     # Beklenti değişti: -2,8 KESINTI mesajı için sekonder/kalça "Yok" verilmeli (yoksa UYARI olur)
+    # Beklenti değişti (motor Aşama 4): sabit "değeri doğrulanacak" metni yerine JSON'daki
+    # t_esik_kiriksiz_yas_esigi_alti_not yazılır; not boşsa eski metin (test_motor_gelistirmeleri).
     for t in (-3.2, -2.8):
         mesaj = _kmy(ilacli_motor, hasta_yasi=60, patolojik_kirik=False, t_skoru=t, **YOK).mesaj
-        assert "-3 değeri doğrulanacak" in mesaj
+        assert "-3 değeri: SUT 4.2.17.A (4)c ile doğrulandı" in mesaj
+        assert "-3 değeri doğrulanacak" not in mesaj
 
 
 def test_bilgi_yok_mesaji(ilacli_motor):

@@ -102,6 +102,9 @@ _YONTEM_ADI = {"A": "reçete günü sayılmadan", "B": "reçete günü dahil"}
 TUM_HEKIMLER = "TUM_HEKIMLER"
 # sut_rules.json required_lab_tests[].ihlal_durumu için izinli değerler
 _IHLAL_DURUMLARI = frozenset({"KESINTI_RISKI", "UYARI"})
+# sut_rules.json birlikte_odenmez bölümü (tanımsızsa kontrol çalışmaz)
+_BO_BOLUM_ALANLARI = frozenset({"gecmis_gun", "gecmis_gun_onay_notu", "kayitlar", "not"})
+_BO_KAYIT_ALANLARI = frozenset({"id", "taraf_a", "taraf_b", "atif", "sonuc", "onay_notu", "aciklama", "not"})
 # required_lab_tests[].aktif: false ise test hiç değerlendirilmez (varsayılan true).
 # required_lab_tests[].deger_zorunlu: false ise değer raporda yokken kart üretilmez
 # (ne uyarı ne kontrol kapsamı); değer varsa eşik ve geçerlilik kontrolleri yine çalışır.
@@ -191,9 +194,11 @@ def _kontrol_kmy(
         elif y >= yas_esigi:
             adaylar.append((kmy["t_esik_kiriksiz_yas_esigi_ve_uzeri"], f"kırık yok, {yas_esigi} yaş ve üzeri"))
         else:
+            # Eşiğin kaynak notu JSON'dan (t_esik_kiriksiz_yas_esigi_alti_not); boşsa eski sabit metin
+            kaynak = (kmy.get("t_esik_kiriksiz_yas_esigi_alti_not") or "").strip()
             adaylar.append((kmy["t_esik_kiriksiz_yas_esigi_alti"],
                             f"kırık yok, {yas_esigi} yaş altı; {kmy['t_esik_kiriksiz_yas_esigi_alti']:g} "
-                            "değeri doğrulanacak"))
+                            + (f"değeri: {kaynak}" if kaynak else "değeri doğrulanacak")))
         if s:
             adaylar.append((kmy["t_esik_sekonder_osteoporoz"], "sekonder osteoporoz var"))
         return max(adaylar, key=lambda a: a[0])
@@ -400,6 +405,35 @@ def _uyari_agirligi(uyari: dict) -> Tuple[float, int]:
     return (-deger, 0 if op == ">" else 1)
 
 
+def _dizgi_listesi_mi(deger) -> bool:
+    """Boş olmayan, her öğesi boş olmayan dizgi olan liste mi?"""
+    return isinstance(deger, list) and bool(deger) and all(isinstance(x, str) and x.strip() for x in deger)
+
+
+def _onek_uyar_mi(kod: str, onekler: List[str]) -> bool:
+    return any(_icd_normalize(kod).startswith(_icd_normalize(p)) for p in onekler)
+
+
+# Yeni kuralların (grup ICD istisnası, ICD-branş eşlemesi, branş ya da rapor, birlikte ödenmez) notu
+ONAY_BEKLIYOR = "eczacı onayı bekliyor"
+# sut_rules.json drug_groups[].icd_branslari[] kayıtlarında izinli alanlar
+_ICD_BRANS_ALANLARI = frozenset({"icd_onekleri", "branslar", "rapor_ile_branslar", "atif",
+                                 "brans_disi_sonuc", "not"})
+
+
+def _brans_veya_rapor_dogrula(kural: dict, yer: str) -> None:
+    """brans_veya_rapor (bool), brans_atif (atıf, brans_veya_rapor ile zorunlu) ve
+    rapor_duzenleyen_branslari (dizgi listesi) alanları; ilaç ve grup kuralında ortak."""
+    bvr = kural.get("brans_veya_rapor")
+    if bvr is not None and not isinstance(bvr, bool):
+        raise ValueError(f"{yer}: 'brans_veya_rapor' true ya da false olmalı.")
+    if bvr and (not isinstance(kural.get("brans_atif"), str) or not kural["brans_atif"].strip()):
+        raise ValueError(f"{yer}: 'brans_veya_rapor' için 'brans_atif' (SUT/RG atfı) gerekli.")
+    rdb = kural.get("rapor_duzenleyen_branslari")
+    if rdb is not None and not _dizgi_listesi_mi(rdb):
+        raise ValueError(f"{yer}: 'rapor_duzenleyen_branslari' boş olmayan dizgi listesi olmalı.")
+
+
 def _sonuc(
     kod: str, ad: str, durum: str, mesaj: str, aksiyon: Optional[str] = None
 ) -> SutKuralSonuc:
@@ -512,10 +546,76 @@ class SutKuralMotoru:
                         )
             if "ldl_esikleri" in grup:
                 self._ldl_esiklerini_dogrula(grup["ldl_esikleri"], grup.get("group_code"))
+            self._grup_brans_alanlarini_dogrula(grup)
+        if "birlikte_odenmez" in veri:
+            self._birlikte_odenmez_dogrula(veri["birlikte_odenmez"])
         rutin = veri.get("rutin_kontrol_onekleri", [])
         if not isinstance(rutin, list) or not all(isinstance(x, str) and x.strip() for x in rutin):
             raise ValueError(f"{self.kural_yolu.name}: 'rutin_kontrol_onekleri' dizgi listesi olmalı.")
         return veri
+
+    def _grup_brans_alanlarini_dogrula(self, grup: dict) -> None:
+        """icd_branslari, brans_veya_rapor, rapor_duzenleyen_branslari (tanımsızsa eski davranış)."""
+        yer = f"{self.kural_yolu.name}: {grup.get('group_code')}"
+        kayitlar = grup.get("icd_branslari")
+        if kayitlar is not None:
+            if not isinstance(kayitlar, list) or not kayitlar:
+                raise ValueError(f"{yer} 'icd_branslari' boş olmayan liste olmalı.")
+            for i, k in enumerate(kayitlar):
+                kyer = f"{yer} icd_branslari[{i}]"
+                if not isinstance(k, dict):
+                    raise ValueError(f"{kyer}: nesne olmalı.")
+                bilinmeyen = sorted(set(k) - _ICD_BRANS_ALANLARI)
+                if bilinmeyen:
+                    raise ValueError(f"{kyer}: bilinmeyen alan {bilinmeyen}.")
+                for alan in ("icd_onekleri", "branslar"):
+                    if not _dizgi_listesi_mi(k.get(alan)):
+                        raise ValueError(f"{kyer}: '{alan}' boş olmayan dizgi listesi olmalı.")
+                if k.get("rapor_ile_branslar") is not None and not _dizgi_listesi_mi(k["rapor_ile_branslar"]):
+                    raise ValueError(f"{kyer}: 'rapor_ile_branslar' boş olmayan dizgi listesi olmalı.")
+                if not isinstance(k.get("atif"), str) or not k["atif"].strip():
+                    raise ValueError(f"{kyer}: 'atif' (SUT/RG atfı) gerekli.")
+                if k.get("brans_disi_sonuc", "KESINTI_RISKI") not in _IHLAL_DURUMLARI:
+                    raise ValueError(f"{kyer}: 'brans_disi_sonuc' {sorted(_IHLAL_DURUMLARI)} değerlerinden biri olmalı.")
+        _brans_veya_rapor_dogrula(grup, yer)
+
+    def _birlikte_odenmez_dogrula(self, bolum) -> None:
+        """birlikte_odenmez bölümü: bilinmeyen alan, boş taraf, atıfsız kayıt açık hatadır."""
+        yer = f"{self.kural_yolu.name}: birlikte_odenmez"
+        if not isinstance(bolum, dict):
+            raise ValueError(f"{yer} nesne olmalı.")
+        bilinmeyen = sorted(set(bolum) - _BO_BOLUM_ALANLARI)
+        if bilinmeyen:
+            raise ValueError(f"{yer}: bilinmeyen alan {bilinmeyen}.")
+        gun = bolum.get("gecmis_gun")
+        if isinstance(gun, bool) or not isinstance(gun, int) or gun <= 0:
+            raise ValueError(f"{yer}: 'gecmis_gun' pozitif tamsayı olmalı.")
+        if not isinstance(bolum.get("gecmis_gun_onay_notu"), str) or not bolum["gecmis_gun_onay_notu"].strip():
+            raise ValueError(f"{yer}: 'gecmis_gun_onay_notu' gerekli.")
+        kayitlar = bolum.get("kayitlar")
+        if not isinstance(kayitlar, list) or not kayitlar:
+            raise ValueError(f"{yer}: 'kayitlar' boş olmayan liste olmalı.")
+        gorulen = set()
+        for i, k in enumerate(kayitlar):
+            kyer = f"{yer} kayitlar[{i}]"
+            if not isinstance(k, dict):
+                raise ValueError(f"{kyer}: nesne olmalı.")
+            bilinmeyen = sorted(set(k) - _BO_KAYIT_ALANLARI)
+            if bilinmeyen:
+                raise ValueError(f"{kyer}: bilinmeyen alan {bilinmeyen}.")
+            for alan in ("id", "atif", "onay_notu"):
+                if not isinstance(k.get(alan), str) or not k[alan].strip():
+                    raise ValueError(f"{kyer}: '{alan}' gerekli.")
+            if k["id"] in gorulen:
+                raise ValueError(f"{kyer}: '{k['id']}' kimliği tekrar ediyor.")
+            gorulen.add(k["id"])
+            for alan in ("taraf_a", "taraf_b"):
+                taraf = k.get(alan)
+                if (not _dizgi_listesi_mi(taraf)
+                        or any(not p.strip() for oge in taraf for alt in oge.split("|") for p in alt.split("+"))):
+                    raise ValueError(f"{kyer}: '{alan}' boş olamaz; boş olmayan etkin madde listesi olmalı.")
+            if k.get("sonuc") not in _IHLAL_DURUMLARI:
+                raise ValueError(f"{kyer}: 'sonuc' {sorted(_IHLAL_DURUMLARI)} değerlerinden biri olmalı.")
 
     def _ldl_esiklerini_dogrula(self, esikler, grup_kodu) -> None:
         def sayi_mi(x):
@@ -620,10 +720,12 @@ class SutKuralMotoru:
             anahtar = t.get("anahtar_kelimeler")
             if not isinstance(anahtar, list) or not anahtar or not all(isinstance(k, str) and k.strip() for k in anahtar):
                 raise ValueError(f"{yer}: 'anahtar_kelimeler' boş olmayan dizgi listesi olmalı.")
-            for alan in ("guc_mg", "max_gunluk_tablet"):
+            for alan in ("guc_mg", "max_gunluk_tablet", "guc_mg_en_az"):
                 d = t.get(alan)
                 if d is not None and (isinstance(d, bool) or not isinstance(d, (int, float)) or d <= 0):
                     raise ValueError(f"{yer}: '{alan}' pozitif sayı ya da null olmalı.")
+            if t.get("guc_mg") is not None and t.get("guc_mg_en_az") is not None:
+                raise ValueError(f"{yer}: 'guc_mg' (tam eşitlik) ve 'guc_mg_en_az' birlikte kullanılamaz.")
             kutu = t.get("kutu_secenekleri")
             if kutu is not None and (not isinstance(kutu, list) or not kutu
                                      or not all(isinstance(k, int) and not isinstance(k, bool) and k > 0 for k in kutu)):
@@ -641,6 +743,12 @@ class SutKuralMotoru:
                 raise ValueError(f"{yer}: 'rapor_gerekli' true, false ya da null olmalı.")
             if t.get("izinli_branslar_kimin", "recete_yazan") not in _BRANS_KIMIN:
                 raise ValueError(f"{yer}: 'izinli_branslar_kimin' {sorted(_BRANS_KIMIN)} değerlerinden biri olmalı.")
+            self._istisna_alanlarini_dogrula(t, yer)
+            _brans_veya_rapor_dogrula(t, yer)
+            if t.get("brans_veya_rapor") and (not _dizgi_listesi_mi(t.get("izinli_branslar"))
+                                              or t.get("izinli_branslar_kimin") == "rapor_duzenleyen"):
+                raise ValueError(f"{yer}: 'brans_veya_rapor' için 'izinli_branslar' reçeteyi yazan "
+                                 "hekim için branş listesi olmalı.")
             kmy = t.get("kmy_sarti")
             if kmy is not None:
                 if not isinstance(kmy, dict):
@@ -655,10 +763,38 @@ class SutKuralMotoru:
                         raise ValueError(f"{yer}: 'kmy_sarti.{alan}' pozitif tam sayı olmalı.")
         return veri
 
+    @staticmethod
+    def _istisna_alanlarini_dogrula(t: dict, yer: str) -> None:
+        """grup_icd_istisnasi ve ilgili alanlar (yoksa hiçbir şey değişmez)."""
+        istisna = t.get("grup_icd_istisnasi")
+        ilgili = ("istisna_rapor_gerekli", "istisna_rapor_branslari", "grup_icd_istisnasi_atif")
+        if istisna is None:
+            if any(t.get(a) is not None for a in ilgili):
+                raise ValueError(f"{yer}: {', '.join(ilgili)} yalnızca 'grup_icd_istisnasi' ile kullanılır.")
+            return
+        if not _dizgi_listesi_mi(istisna):
+            raise ValueError(f"{yer}: 'grup_icd_istisnasi' boş olmayan dizgi listesi olmalı.")
+        if not isinstance(t.get("grup_icd_istisnasi_atif"), str) or not t["grup_icd_istisnasi_atif"].strip():
+            raise ValueError(f"{yer}: 'grup_icd_istisnasi_atif' (SUT/RG atfı) gerekli.")
+        if not isinstance(t.get("istisna_rapor_gerekli", False), bool):
+            raise ValueError(f"{yer}: 'istisna_rapor_gerekli' true ya da false olmalı.")
+        branslar = t.get("istisna_rapor_branslari")
+        if branslar is None or _dizgi_listesi_mi(branslar):
+            return
+        if (not isinstance(branslar, dict) or not branslar
+                or not all(_dizgi_listesi_mi(v) for v in branslar.values())):
+            raise ValueError(f"{yer}: 'istisna_rapor_branslari' dizgi listesi ya da "
+                             "{ICD öneki: [branşlar]} nesnesi olmalı.")
+        fazla = sorted(set(branslar) - set(istisna))
+        if fazla:
+            raise ValueError(f"{yer}: 'istisna_rapor_branslari' anahtarları 'grup_icd_istisnasi' içinde "
+                             f"olmalı: {fazla}")
+
     def ilac_tanimi_bul(self, ilac_adi: str) -> List[dict]:
         """
         İlaç adına uyan ilaç bazlı tanımlar. Eşleşme: anahtar kelimelerden biri adda geçmeli ve
-        tanımda guc_mg varsa ilaç adındaki TEK mg değeri ona eşit olmalı ('Glifor 1000 mg').
+        tanımda guc_mg varsa ilaç adındaki TEK mg değeri ona eşit olmalı ('Glifor 1000 mg');
+        guc_mg_en_az varsa TEK mg değeri ona eşit ya da büyük olmalı ('Atorvastatin 40 mg' >= 40).
         """
         if not self.ilac_kurallari:
             return []
@@ -669,6 +805,9 @@ class SutKuralMotoru:
             if not any(_normalize(k) in ad for k in t["anahtar_kelimeler"]):
                 continue
             if t.get("guc_mg") is not None and guclar != {float(t["guc_mg"])}:
+                continue
+            en_az = t.get("guc_mg_en_az")
+            if en_az is not None and (len(guclar) != 1 or next(iter(guclar)) < float(en_az)):
                 continue
             eslesen.append(t)
         return eslesen
@@ -769,7 +908,14 @@ class SutKuralMotoru:
         sonuclar.extend(self._kontrol_doz(girdi))
         # İlaç bazlı kurallar (ilac_kurallari.json): grup tanımı olsun olmasın uygulanır.
         sonuclar.extend(self._kontrol_yasakli_icd(girdi))
-        ilac_sonuclari, kapsam, eksik_kontrol = self._kontrol_ilac_bazli(girdi, icd_kaydi, degerler)
+        # Birlikte ödenmez (sut_rules.json birlikte_odenmez): bölüm tanımsızsa hiç çalışmaz.
+        sonuclar.extend(self._kontrol_birlikte_odenmez(girdi))
+        # İlaç bazlı grup ICD istisnası (ilac_kurallari.json grup_icd_istisnasi): yalnızca tek bir
+        # tanımla eşleşen ilaçta ve tanı grubun listesine uymadığında. Tanımsızsa None (eski davranış).
+        grup = self.gruplar.get(grup_kodu) if grup_kodu else None
+        istisna = (self._istisna_eslesmesi(girdi, grup, gecerli_ek)
+                   if icd_kaydi is not None else None)
+        ilac_sonuclari, kapsam, eksik_kontrol = self._kontrol_ilac_bazli(girdi, icd_kaydi, degerler, istisna)
         sonuclar.extend(ilac_sonuclari)
         # Tek bir ilaç bazlı tanımla eşleşti mi (ILAC_BAZLI_TANIM bilgi kartı yalnızca o zaman çıkar)
         ilac_tanimli = any(s.kural_kodu == "ILAC_BAZLI_TANIM" for s in ilac_sonuclari)
@@ -801,10 +947,8 @@ class SutKuralMotoru:
                 ))
             return self._yanit_olustur(None, degerler, sonuclar, eksik_kontrol)
 
-        grup = self.gruplar[grup_kodu]
-
         if icd_kaydi is not None:
-            sonuclar.append(self._kontrol_ilac_tani(girdi, grup, gecerli_ek))
+            sonuclar.append(self._kontrol_ilac_tani(girdi, grup, gecerli_ek, istisna))
         sonuclar.extend(self._kontrol_brans(girdi, grup))
         # Not: grup düzeyindeki max_daily_dose / max_prescription_days kontrolleri devre dışı
         # (eczacıya göre doz ilacın gücüne göre değişiyor, reçete süresi ise iş günüyle sınırlı).
@@ -816,6 +960,86 @@ class SutKuralMotoru:
         sonuclar.extend(self._kontrol_onceki_ilac(girdi, grup))
 
         return self._yanit_olustur(grup_kodu, degerler, sonuclar, eksik_kontrol)
+
+    # ---------------------------------------------------------- Birlikte ödenmez
+    @staticmethod
+    def _bo_esleyen_ogeler(ilac_adi: str, taraf: List[str]) -> set:
+        """
+        Taraftaki öğelerden ilaç adına uyanlar. Öğe yazımı: 'a|b' eş anlamlı (biri yeter),
+        'a+b' birleşik (hepsi adda geçmeli, ör. 'empagliflozin+linagliptin').
+        """
+        ad = _normalize(ilac_adi)
+        return {
+            oge for oge in taraf
+            if any(all(_normalize(p) in ad for p in alt.split("+")) for alt in oge.split("|"))
+        }
+
+    def _bo_cakisiyor_mu(self, kayit: dict, ilac: str, diger: str) -> bool:
+        """Bir ilaç bir tarafın, diğeri öbür tarafın FARKLI bir öğesine uyuyorsa çakışma."""
+        if _normalize(ilac) == _normalize(diger):
+            return False  # aynı ilaç tekrar yazılmış: bu kontrolün konusu değil
+        for x_taraf, y_taraf in (("taraf_a", "taraf_b"), ("taraf_b", "taraf_a")):
+            xler = self._bo_esleyen_ogeler(ilac, kayit[x_taraf])
+            yler = self._bo_esleyen_ogeler(diger, kayit[y_taraf])
+            if any(x != y for x in xler for y in yler):
+                return True
+        return False
+
+    def _kontrol_birlikte_odenmez(self, girdi: ReceteGirdi) -> List[SutKuralSonuc]:
+        bolum = self.kural_seti.get("birlikte_odenmez")
+        if not bolum:
+            return []
+        kod, ad = "BIRLIKTE_ODENMEZ", "Birlikte Ödenmez"
+        gun = bolum["gecmis_gun"]
+        referans = girdi.recete_tarihi or date.today()
+        sinir = referans - timedelta(days=gun)
+        recetedeki = [x.strip() for x in girdi.ayni_recetedeki_ilaclar if x.strip()]
+        sonuclar: List[SutKuralSonuc] = []
+        bakilan: List[dict] = []
+        for k in bolum["kayitlar"]:
+            if not (self._bo_esleyen_ogeler(girdi.ilac_adi, k["taraf_a"])
+                    or self._bo_esleyen_ogeler(girdi.ilac_adi, k["taraf_b"])):
+                continue
+            bakilan.append(k)
+            etiket = f"{k['atif']}; {k['onay_notu']}"
+            ayni = [d for d in recetedeki if self._bo_cakisiyor_mu(k, girdi.ilac_adi, d)]
+            gecmis_tarihli, gecmis_tarihsiz = [], []
+            for g in girdi.gecmis_ilaclar:
+                if not self._bo_cakisiyor_mu(k, girdi.ilac_adi, g.ilac_adi):
+                    continue
+                if g.son_kullanim_tarihi is None:
+                    gecmis_tarihsiz.append(g.ilac_adi)
+                elif g.son_kullanim_tarihi >= sinir:
+                    gecmis_tarihli.append(g.ilac_adi)
+            if ayni:
+                sonuclar.append(_sonuc(
+                    kod, ad, k["sonuc"],
+                    f"{k['id']}: '{girdi.ilac_adi}' ile aynı reçetedeki {', '.join(repr(d) for d in ayni)} "
+                    f"birlikte ödenmez ({etiket}).",
+                    "Birlikte ödenmeyen ilaçlardan birini reçeteden çıkarın; hekimle görüşün.",
+                ))
+            elif gecmis_tarihli or gecmis_tarihsiz:
+                parcalar = []
+                if gecmis_tarihli:
+                    parcalar.append(f"son {gun} gün içinde kullanılan {', '.join(repr(d) for d in gecmis_tarihli)}")
+                if gecmis_tarihsiz:
+                    parcalar.append(f"geçmişteki {', '.join(repr(d) for d in gecmis_tarihsiz)} "
+                                    f"(tarih bilinmiyor, {gun} gün kuralı uygulanamadı)")
+                sonuclar.append(_sonuc(
+                    kod, ad, "UYARI",
+                    f"{k['id']}: '{girdi.ilac_adi}' ile {'; '.join(parcalar)} birlikte kullanım olabilir, "
+                    f"doğrulayın ({etiket}; {bolum['gecmis_gun_onay_notu']}).",
+                    "Önceki ilacın bırakılıp bırakılmadığını hastadan/kayıtlardan doğrulayın.",
+                ))
+        # Çakışma yoksa ve karşılaştırılacak bilgi verildiyse tek UYGUN kartı (bakılan kayıtlarla)
+        if bakilan and not sonuclar and (recetedeki or girdi.gecmis_ilaclar):
+            sonuclar.append(_sonuc(
+                kod, ad, "UYGUN",
+                f"{', '.join(k['id'] for k in bakilan)}: aynı reçetede ve son {gun} günlük geçmişte "
+                f"'{girdi.ilac_adi}' ile birlikte ödenmeyen ilaç bulunmadı "
+                f"({'; '.join(k['atif'] for k in bakilan)}; {ONAY_BEKLIYOR}).",
+            ))
+        return sonuclar
 
     # ---------------------------------------------------------- Hasta geçmişi
     @staticmethod
@@ -886,11 +1110,48 @@ class SutKuralMotoru:
                        f"{neden} ({ECZACI_BEYANI}).",
                        "Hekimden reçeteye geçerli bir ek tanı yazmasını isteyin.")]
 
+    def _tek_tanim(self, ilac_adi: str) -> Optional[dict]:
+        """İlaç adı TEK bir ilaç bazlı tanımla eşleşiyorsa o tanım, değilse None."""
+        tanimlar = self.ilac_tanimi_bul(ilac_adi)
+        return tanimlar[0] if len(tanimlar) == 1 else None
+
+    def _istisna_eslesmesi(
+        self, girdi: ReceteGirdi, grup: Optional[dict], gecerli_ek: List[str]
+    ) -> Optional[dict]:
+        """
+        Grup tanı listesine uymayan ana/ek tanı, ilacın grup_icd_istisnasi öneklerinden birine
+        uyuyorsa istisna bilgisi (kod, onek, tani, atif, tanim); aksi halde None.
+        Grup listesine uyan tanıda istisna devreye girmez: mevcut davranış aynen kalır.
+        """
+        if grup is None:
+            return None
+        tanim = self._tek_tanim(girdi.ilac_adi)
+        if tanim is None or not tanim.get("grup_icd_istisnasi"):
+            return None
+        izinli = grup.get("allowed_icd_prefixes", [])
+        tanilar = [girdi.icd_kodu] + list(gecerli_ek)
+        if not izinli or any(_onek_uyar_mi(k, izinli) for k in tanilar):
+            return None
+        for kod in tanilar:
+            for onek in tanim["grup_icd_istisnasi"]:
+                if _onek_uyar_mi(kod, [onek]):
+                    return {"kod": tanim["ilac_kodu"], "onek": onek, "tani": kod.strip().upper(),
+                            "atif": tanim["grup_icd_istisnasi_atif"], "tanim": tanim}
+        return None
+
     @staticmethod
-    def _kontrol_ilac_tani(girdi: ReceteGirdi, grup: dict, gecerli_ek: Optional[List[str]] = None) -> SutKuralSonuc:
-        """Ana tanı ya da geçerli ek tanılardan biri grubun izinli öneklerine uyuyorsa UYGUN."""
+    def _kontrol_ilac_tani(girdi: ReceteGirdi, grup: dict, gecerli_ek: Optional[List[str]] = None,
+                           istisna: Optional[dict] = None) -> SutKuralSonuc:
+        """Ana tanı ya da geçerli ek tanılardan biri grubun izinli öneklerine uyuyorsa UYGUN.
+        istisna: ilacın grup_icd_istisnasi ile eşleşen tanı (yalnızca o ilaç için uygun sayılır)."""
         izinli = grup.get("allowed_icd_prefixes", [])
         ana = girdi.icd_kodu.strip().upper()
+        if istisna is not None:
+            return _sonuc(
+                "ILAC_TANI_UYUMU", "İlaç-Tanı Uyumu", "UYGUN",
+                f"{grup['group_name']} listesinde {istisna['tani']} yok; {istisna['kod']} için ilaç bazlı "
+                f"istisna ({istisna['onek']}) ile uygun sayıldı ({istisna['atif']}; {ONAY_BEKLIYOR}).",
+            )
         if not izinli:
             return _sonuc(
                 "ILAC_TANI_UYUMU", "İlaç-Tanı Uyumu", "UYGUN",
@@ -925,10 +1186,55 @@ class SutKuralMotoru:
         return any(brans == b or b in brans for b in (_normalize(x) for x in izinli_ham))
 
     @staticmethod
+    def _icd_brans_kaydi(icd_kodu: str, grup: dict) -> Optional[dict]:
+        """Ana tanıyla eşleşen icd_branslari kaydı; birden fazla eşleşirse en uzun önekli olan."""
+        en_iyi, uzunluk = None, -1
+        for kayit in grup.get("icd_branslari") or []:
+            for onek in kayit["icd_onekleri"]:
+                n = len(_icd_normalize(onek))
+                if _onek_uyar_mi(icd_kodu, [onek]) and n > uzunluk:
+                    en_iyi, uzunluk = kayit, n
+        return en_iyi
+
+    @staticmethod
+    def _brans_veya_rapor_karti(
+        girdi: ReceteGirdi, kod: str, ad: str, etiket: str, branslar: List[str],
+        rapor_branslari: Optional[List[str]], atif: str,
+    ) -> SutKuralSonuc:
+        """Listedeki branş -> UYGUN; değilse rapor varsa UYGUN (raporu düzenleyen branş kuralı
+        varsa ona bakılır), rapor yoksa KESİNTİ RİSKİ, rapor durumu bilinmiyorsa UYARI."""
+        hekim = girdi.hekim_brans
+        on_ek = (f"{etiket}: listedeki branşlar ({', '.join(branslar)}) ya da bu branşların raporuna "
+                 f"dayanarak tüm hekimler ({atif}; {ONAY_BEKLIYOR})")
+        if SutKuralMotoru._brans_yetkili_mi(hekim, branslar):
+            return _sonuc(kod, ad, "UYGUN", f"{on_ek}. Reçeteyi yazan '{hekim}' listede.")
+        on_ek += f". Reçeteyi yazan '{hekim}' listede değil"
+        if girdi.rapor_var is None:
+            return _sonuc(kod, ad, "UYARI", f"{on_ek}; rapor durumu belirtilmedi.", "'rapor_var' alanını doldurun.")
+        if girdi.rapor_var is False:
+            return _sonuc(kod, ad, "KESINTI_RISKI", f"{on_ek} ve rapor yok.",
+                          "Listedeki branştan hekim reçetesi ya da uzman raporu gerekli.")
+        return SutKuralMotoru._rapor_duzenleyen_karti(girdi, kod, ad, on_ek, rapor_branslari)
+
+    @staticmethod
     def _kontrol_brans(girdi: ReceteGirdi, grup: dict) -> List[SutKuralSonuc]:
-        izinli_ham = grup.get("required_doctor_specialties", [])
+        """
+        Grup branş kısıtı. icd_branslari tanımlı ve ana tanı bir kayıtla eşleşirse o kaydın
+        branşları (branş dışı sonucu kayıttan, rapora dayalı branşlar rapor varsa uygun);
+        aksi halde required_doctor_specialties (eski davranış). brans_veya_rapor: true ise
+        listede olmayan hekim için rapor aranır.
+        """
+        kayit = SutKuralMotoru._icd_brans_kaydi(girdi.icd_kodu, grup)
+        izinli_ham = kayit["branslar"] if kayit else grup.get("required_doctor_specialties", [])
         if not izinli_ham:
             return []
+        kod, ad = "HEKIM_BRANS", "Hekim Branş Kısıtı"
+        if grup.get("brans_veya_rapor"):
+            atif = (kayit or {}).get("atif") or grup["brans_atif"]
+            return [SutKuralMotoru._brans_veya_rapor_karti(
+                girdi, kod, ad, grup["group_name"], izinli_ham, grup.get("rapor_duzenleyen_branslari"), atif)]
+        if kayit is not None:
+            return [SutKuralMotoru._icd_brans_karti(girdi, kayit)]
         if SutKuralMotoru._brans_yetkili_mi(girdi.hekim_brans, izinli_ham):
             return [_sonuc(
                 "HEKIM_BRANS", "Hekim Branş Kısıtı", "UYGUN",
@@ -939,6 +1245,30 @@ class SutKuralMotoru:
             f"'{girdi.hekim_brans}' branşı bu ilacı yazmaya yetkili değil.",
             f"Yetkili branşlar: {', '.join(izinli_ham)}",
         )]
+
+    @staticmethod
+    def _icd_brans_karti(girdi: ReceteGirdi, kayit: dict) -> SutKuralSonuc:
+        """icd_branslari kaydına göre branş kartı (tanıya göre branş, SUT atıflı)."""
+        kod, ad = "HEKIM_BRANS", "Hekim Branş Kısıtı"
+        hekim, ana = girdi.hekim_brans, girdi.icd_kodu.strip().upper()
+        on_ek = (f"{ana} tanısında yetkili branşlar: {', '.join(kayit['branslar'])} "
+                 f"({kayit['atif']}; {ONAY_BEKLIYOR})")
+        if SutKuralMotoru._brans_yetkili_mi(hekim, kayit["branslar"]):
+            return _sonuc(kod, ad, "UYGUN", f"{on_ek}. '{hekim}' listede.")
+        rapor_ile = kayit.get("rapor_ile_branslar")
+        disi = kayit.get("brans_disi_sonuc", "KESINTI_RISKI")
+        if rapor_ile and SutKuralMotoru._brans_yetkili_mi(hekim, rapor_ile):
+            on_ek += f"; '{hekim}' bu branşların raporuna dayanarak yazabilir"
+            if girdi.rapor_var is True:
+                return _sonuc(kod, ad, "UYGUN", f"{on_ek}, rapor var.")
+            if girdi.rapor_var is None:
+                return _sonuc(kod, ad, "UYARI", f"{on_ek}; rapor durumu belirtilmedi.",
+                              "'rapor_var' alanını doldurun.")
+            return _sonuc(kod, ad, disi, f"{on_ek}; rapor yok.",
+                          "Listedeki branştan uzman raporu gerekli.")
+        return _sonuc(kod, ad, disi, f"{on_ek}. '{hekim}' listede değil.",
+                      "SUT'taki rapora dayalı yazım izinlerini rapordan kontrol edin."
+                      if disi == "UYARI" else f"Yetkili branşlar: {', '.join(kayit['branslar'])}")
 
     def _kontrol_recete_gecerlilik(self, girdi: ReceteGirdi) -> SutKuralSonuc:
         """Teslim, reçete tarihinden sonraki N iş günü içinde olmalı (N: sut_rules.json)."""
@@ -1072,6 +1402,7 @@ class SutKuralMotoru:
     def _kontrol_ilac_bazli(
         self, girdi: ReceteGirdi, icd_kaydi: Optional[Tuple[str, str]],
         degerler: Optional[Dict[str, Optional[float]]] = None,
+        istisna: Optional[dict] = None,
     ) -> Tuple[List[SutKuralSonuc], Optional[SutKuralSonuc], int]:
         """
         İlaç bazlı tanımdan ICD, branş, rapor, doz ve kutu kontrolleri.
@@ -1181,6 +1512,13 @@ class SutKuralMotoru:
         izinli_brans = t.get("izinli_branslar")
         if izinli_brans is None:
             pass  # kontrol kapsamı uyarısında
+        elif istisna is not None and t.get("brans_veya_rapor"):
+            # İstisna tanıda (ör. SGLT2 + I50) branş/rapor şartı istisna kartında (ILAC_ISTISNA_RAPOR);
+            # grup tanıları için yazılmış branş listesi bu tanıya uygulanmaz.
+            pass
+        elif t.get("brans_veya_rapor"):
+            sonuclar.append(self._brans_veya_rapor_karti(
+                girdi, "ILAC_BRANS", k_ad, kod, izinli_brans, t.get("rapor_duzenleyen_branslari"), t["brans_atif"]))
         elif izinli_brans == TUM_HEKIMLER:
             sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
                                    f"{kod}: bu ilaç tüm hekimlerce reçete edilebilir "
@@ -1190,7 +1528,17 @@ class SutKuralMotoru:
             # başka bir hekim yazabileceği için uyuşmazlık kesinti değil uyarıdır.
             on_ek = (f"{kod}: raporu düzenleyen uzman şu branşlardan olmalı (reçeteyi yazan hekim "
                      f"değil): {', '.join(izinli_brans)} ({t.get('not') or ECZACI_BEYANI})")
-            if self._brans_yetkili_mi(girdi.hekim_brans, izinli_brans):
+            duzenleyen = girdi.rapor_duzenleyen_brans
+            if duzenleyen is not None:
+                # Raporu düzenleyen branş girildiyse doğrudan o denetlenir (girilmediyse eski yol)
+                if self._brans_yetkili_mi(duzenleyen, izinli_brans):
+                    sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
+                                           f"{on_ek}. Raporu düzenleyen branş '{duzenleyen}' listede."))
+                else:
+                    sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYARI",
+                                           f"{on_ek}. Raporu düzenleyen branş '{duzenleyen}' listede değil.",
+                                           "Raporu düzenleyen uzmanın branşını rapordan kontrol edin."))
+            elif self._brans_yetkili_mi(girdi.hekim_brans, izinli_brans):
                 sonuclar.append(_sonuc("ILAC_BRANS", k_ad, "UYGUN",
                                        f"{on_ek}. Girilen branş '{girdi.hekim_brans}' listede."))
             else:
@@ -1225,6 +1573,10 @@ class SutKuralMotoru:
                                    f"{kod} için rapor gerekli ({ECZACI_BEYANI}); reçetede rapor yok.",
                                    "Hekimden ilaç kullanım raporu isteyin."))
 
+        # Grup ICD istisnasıyla gelen tanıda rapor ve raporu düzenleyen branş
+        if istisna is not None and t.get("istisna_rapor_gerekli"):
+            sonuclar.append(self._kontrol_istisna_raporu(girdi, istisna))
+
         # KMY şartı ve KMY tarihi (yalnızca kmy_sarti tanımlı girişler, şu an ZODINASIL)
         if t.get("kmy_sarti") is not None:
             sonuclar.extend(_kontrol_kmy(girdi, t["kmy_sarti"], kod, degerler or {}))
@@ -1237,6 +1589,45 @@ class SutKuralMotoru:
                 f"ilac_kurallari.json'da {kod} için eksik alanları doldurun.",
             )
         return sonuclar, kapsam, len(eksik)
+
+    @staticmethod
+    def _rapor_duzenleyen_karti(
+        girdi: ReceteGirdi, kod: str, ad: str, on_ek: str, branslar: Optional[List[str]]
+    ) -> SutKuralSonuc:
+        """Rapor VAR iken raporu düzenleyen branş denetimi. Liste yoksa UYGUN; branş girilmemişse
+        ya da listede değilse UYARI (rapor girdisi rapor_duzenleyen_brans)."""
+        if not branslar:
+            return _sonuc(kod, ad, "UYGUN", f"{on_ek}; rapor var.")
+        liste = ", ".join(branslar)
+        brans = girdi.rapor_duzenleyen_brans
+        if brans is None:
+            return _sonuc(kod, ad, "UYARI",
+                          f"{on_ek}; rapor var, raporu düzenleyen branş girilmedi (şunlardan biri olmalı: "
+                          f"{liste}).",
+                          "Raporu düzenleyen uzmanın branşını rapordan kontrol edip girin.")
+        if SutKuralMotoru._brans_yetkili_mi(brans, branslar):
+            return _sonuc(kod, ad, "UYGUN", f"{on_ek}; rapor var, raporu düzenleyen branş '{brans}' listede.")
+        return _sonuc(kod, ad, "UYARI",
+                      f"{on_ek}; raporu düzenleyen branş '{brans}' listede değil (şunlardan biri olmalı: "
+                      f"{liste}).",
+                      "Raporu düzenleyen uzmanın branşını rapordan kontrol edin.")
+
+    @staticmethod
+    def _kontrol_istisna_raporu(girdi: ReceteGirdi, istisna: dict) -> SutKuralSonuc:
+        """Grup ICD istisnasıyla gelen tanı: rapor yoksa KESİNTİ RİSKİ, bilinmiyorsa UYARI;
+        rapor varsa raporu düzenleyen branş (istisna_rapor_branslari) denetlenir."""
+        kod, ad = "ILAC_ISTISNA_RAPOR", "İstisna Tanı Raporu"
+        on_ek = (f"{istisna['kod']}: {istisna['tani']} tanısı (istisna {istisna['onek']}) için rapor gerekli "
+                 f"({istisna['atif']}; {ONAY_BEKLIYOR})")
+        if girdi.rapor_var is None:
+            return _sonuc(kod, ad, "UYARI", f"{on_ek}; rapor durumu belirtilmedi.", "'rapor_var' alanını doldurun.")
+        if girdi.rapor_var is False:
+            return _sonuc(kod, ad, "KESINTI_RISKI", f"{on_ek}; reçetede rapor yok.",
+                          "Hekimden bu tanı için gerekli raporu isteyin.")
+        branslar = istisna["tanim"].get("istisna_rapor_branslari")
+        if isinstance(branslar, dict):
+            branslar = branslar.get(istisna["onek"])
+        return SutKuralMotoru._rapor_duzenleyen_karti(girdi, kod, ad, on_ek, branslar)
 
     @staticmethod
     def _kontrol_doz(girdi: ReceteGirdi) -> List[SutKuralSonuc]:

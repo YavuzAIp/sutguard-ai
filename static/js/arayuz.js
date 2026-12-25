@@ -13,6 +13,8 @@
     ilac_adi: "İlaç adı",
     icd_kodu: "ICD-10 tanı kodu",
     hekim_brans: "Hekim branşı",
+    rapor_duzenleyen_brans: "Raporu düzenleyen branş",
+    ayni_recetedeki_ilaclar: "Aynı reçetedeki diğer ilaçlar",
     rapor_metni: "Rapor metni",
     tahlil_tarihi: "Tahlil tarihi",
     gunluk_doz: "Günlük doz",
@@ -45,7 +47,7 @@
     return metin.split(/[,;]/).map(function (k) { return k.trim(); })
       .filter(function (k) { return k !== ""; });
   }
-  var METIN_ALANLARI = ["ilac_adi", "icd_kodu", "hekim_brans", "rapor_metni", "tahlil_tarihi", "gunluk_doz", "recete_gun_sayisi",
+  var METIN_ALANLARI = ["ilac_adi", "icd_kodu", "hekim_brans", "rapor_duzenleyen_brans", "rapor_metni", "tahlil_tarihi", "gunluk_doz", "recete_gun_sayisi",
     "recete_tarihi", "teslim_tarihi", "doz_semasi", "rapor_var", "rapor_baslangic_tarihi", "rapor_bitis_tarihi", "rapor_gunluk_doz",
     "kutu_adedi", "recete_adet_belirtildi", "risk_faktoru_sayisi", "yuksek_risk_durumu",
     "hasta_yasi", "patolojik_kirik", "patolojik_kalca_kirigi_raporda", "sekonder_osteoporoz", "t_skoru", "kmy_tarihi",
@@ -194,6 +196,11 @@
     if (ldlTarihleri.length) yuk.ldl_olcum_tarihleri = ldlTarihleri;
     var ekTanilar = ekTanilariAyir(document.getElementById("ek_tani_kodlari").value);
     if (ekTanilar.length) yuk.ek_tani_kodlari = ekTanilar;
+    // Aynı reçetedeki diğer ilaçlar: her satır bir ilaç adı; boş satırlar atılır
+    var ayniRecete = document.getElementById("ayni_recetedeki_ilaclar").value.split("\n")
+      .map(function (s) { return s.trim(); })
+      .filter(function (s) { return s !== ""; });
+    if (ayniRecete.length) yuk.ayni_recetedeki_ilaclar = ayniRecete;
     var gecmis = [];
     gecmisKap.querySelectorAll(".gecmis-satir").forEach(function (s) {
       var ad = s.querySelector('[data-rol="ilac_adi"]').value.trim();
@@ -599,6 +606,7 @@
       document.getElementById(alan).value = bugundenOnce(o.tarih_gun_once[alan]);
     });
     (g.gecmis_ilaclar || []).forEach(function (k) { gecmisSatirEkle(k, false); });
+    if (g.ayni_recetedeki_ilaclar) document.getElementById("ayni_recetedeki_ilaclar").value = g.ayni_recetedeki_ilaclar.join("\n");
     icdSorgula();
     analizDugmesi.focus();
   }

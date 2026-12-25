@@ -14,6 +14,41 @@
   "yarim_gun_not": "Arife (yarım gün) mesai olduğu için iş günü sayılır; doğrulanacak.",
   "rutin_kontrol_onekleri": ["Z00"],
   "rutin_kontrol_not": "eczacı beyanı, SUT ile doğrulanmadı: rutin kontrol muayenesi tek başına ödenmez, ek tanı gerekli",
+  "birlikte_odenmez": {
+    "gecmis_gun": 30,
+    "gecmis_gun_onay_notu": "Geçmiş ilaçlarda 30 günlük pencere proje varsayımıdır, SUT'ta açık süre yok; eczacı onayı bekliyor. Geçmiş kaydında yalnızca UYARI üretilir.",
+    "not": "Taraf öğeleri: 'a|b' eş anlamlı yazım, 'a+b' birleşik ürün (hepsi ilaç adında geçmeli). Yalnızca SUT metninde adı geçen etkin maddeler yazıldı; liraglutid, semaglutid, dulaglutid eklenmedi.",
+    "kayitlar": [
+      {
+        "id": "DPP4_GLP1",
+        "aciklama": "DPP-4 inhibitörleri ile GLP-1 analogları birlikte ödenmez",
+        "taraf_a": ["sitagliptin", "vildagliptin", "saksagliptin", "linagliptin", "alogliptin"],
+        "taraf_b": ["eksenatid", "liksisenatid"],
+        "atif": "SUT 4.2.38 (4), (5)ç, (7)",
+        "sonuc": "KESINTI_RISKI",
+        "onay_notu": "eczacı onayı bekliyor"
+      },
+      {
+        "id": "EMPAGLIFLOZIN_LINAGLIPTIN_KOMBINE",
+        "aciklama": "Empagliflozin+linagliptin kombinasyonu başka bir DPP-4, SGLT2 veya GLP-1 ile birlikte ödenmez",
+        "taraf_a": ["empagliflozin+linagliptin"],
+        "taraf_b": ["sitagliptin", "vildagliptin", "saksagliptin", "linagliptin", "alogliptin",
+                    "dapagliflozin", "empagliflozin", "eksenatid", "liksisenatid"],
+        "atif": "SUT 4.2.38 (8)",
+        "sonuc": "KESINTI_RISKI",
+        "onay_notu": "eczacı onayı bekliyor; kombinasyon ilaç adında iki etkin maddenin birlikte geçmesiyle tanınır"
+      },
+      {
+        "id": "IKI_BIYOLOJIK",
+        "aciklama": "İki farklı biyolojik/anti-TNF ilaç birlikte ödenmez",
+        "taraf_a": ["adalimumab", "etanersept|etanercept", "infliksimab|infliximab", "golimumab", "sertolizumab|certolizumab"],
+        "taraf_b": ["adalimumab", "etanersept|etanercept", "infliksimab|infliximab", "golimumab", "sertolizumab|certolizumab"],
+        "atif": "SUT 4.2.1.C (3)",
+        "sonuc": "KESINTI_RISKI",
+        "onay_notu": "eczacı onayı bekliyor; yalnızca SUT'ta adı geçen anti-TNF etkin maddeleri yazıldı"
+      }
+    ]
+  },
   "drug_groups": [
     {
       "group_code": "GRUP_A_DIABET",
@@ -23,9 +58,9 @@
         "sitagliptin", "vildagliptin", "linagliptin", "empagliflozin",
         "dapagliflozin", "pioglitazon", "insulin", "glargin", "lantus",
         "forxiga", "jardiance", "galvus", "janumet", "diamicron",
-        "glifor", "matofin", "diaformin"
+        "glifor", "matofin", "diaformin", "saksagliptin", "alogliptin"
       ],
-      "drug_keywords_not": "forxiga, jardiance, galvus, janumet, diamicron, glifor, matofin, diaformin marka adları: eczacı beyanı / doğrulanmadı",
+      "drug_keywords_not": "forxiga, jardiance, galvus, janumet, diamicron, glifor, matofin, diaformin marka adları: eczacı beyanı / doğrulanmadı. saksagliptin, alogliptin (etkin madde): SUT 4.2.38 (4) adlarıyla eklendi; eczacı onayı bekliyor. SUT 4.2.38 (4)'teki saksagliptin 2,5 mg / alogliptin 12,5 mg doz kısıtı motorda kodlanmadı (yalnızca not), rapordan doğrulayın.",
       "allowed_icd_prefixes": ["E10", "E11", "E12", "E13", "E14"],
       "required_doctor_specialties": [],
       "required_doctor_specialties_not": "SUT 4.2.38 (1), doğrulanacak; analog insülin ve pioglitazon için branş kısıtı ilaç bazlı tanımlanacak",
@@ -71,6 +106,39 @@
       "drug_keywords_not": "certolizumab, sertolizumab (etkin madde): SUT 4.2.1.C-1 biyolojik ajanlar, RG 12/12/2026-33458; eczacı onayı bekliyor.",
       "allowed_icd_prefixes": ["M05", "M06", "M07", "M08", "M45", "L40", "K50", "K51"],
       "required_doctor_specialties": ["Romatoloji", "Fiziksel Tıp ve Rehabilitasyon"],
+      "required_doctor_specialties_not": "Ana tanı icd_branslari kayıtlarından biriyle eşleşmezse kullanılır (eski davranış).",
+      "icd_branslari": [
+        {
+          "icd_onekleri": ["M05", "M06", "M07", "M08", "M45"],
+          "branslar": ["Romatoloji", "Fiziksel Tıp ve Rehabilitasyon"],
+          "rapor_ile_branslar": ["İç Hastalıkları", "Dahiliye", "Çocuk Sağlığı ve Hastalıkları"],
+          "atif": "SUT 4.2.1.C-1 (6), (9), (10), (11) (SUT metni RG 12/12/2026-33458 sürümü)",
+          "brans_disi_sonuc": "UYARI",
+          "not": "Branş dışı UYARI (KESİNTİ değil): SUT'ta rapora dayalı yazım izinleri var. 'Dahiliye' İç Hastalıkları'nın yaygın adı. Eczacı onayı bekliyor."
+        },
+        {
+          "icd_onekleri": ["L40"],
+          "branslar": ["Dermatoloji"],
+          "atif": "SUT 4.2.1.C-1 (6), (9), (10), (11) (SUT metni RG 12/12/2026-33458 sürümü)",
+          "brans_disi_sonuc": "UYARI",
+          "not": "L40.0–L40.4 ve diğer L40 alt kodları Dermatolojide. Psoriatik artrit (L40.5) aşağıdaki ayrı kayıtta; motor en uzun öneki seçtiği için L40.5 bu kayda üstün gelir. Eczacı onayı bekliyor."
+        },
+        {
+          "icd_onekleri": ["L40.5"],
+          "branslar": ["Romatoloji", "Fiziksel Tıp ve Rehabilitasyon"],
+          "atif": "SUT 4.2.1.C-1 (5), (6) (SUT metni RG 12/12/2026-33458 sürümü)",
+          "brans_disi_sonuc": "UYARI",
+          "not": "Psöriyatik artrit (L40.5). Branş dışı UYARI, diğer GRUP_B kayıtlarıyla aynı. Eczacı onayı bekliyor."
+        },
+        {
+          "icd_onekleri": ["K50", "K51"],
+          "branslar": ["Gastroenteroloji", "Genel Cerrahi"],
+          "atif": "SUT 4.2.1.C-1 (6), (9), (10), (11) (SUT metni RG 12/12/2026-33458 sürümü)",
+          "brans_disi_sonuc": "UYARI",
+          "not": "Eczacı onayı bekliyor."
+        }
+      ],
+      "icd_branslari_not": "Üveit için ICD kodu eklenmedi (karar proje sahibinde). Eczacı onayı bekliyor.",
       "max_daily_dose": 1,
       "max_daily_dose_not": "SUT dayanağı yok (eczacı beyanı); motor bu alanı okumuyor. Eczacı onayı bekliyor.",
       "max_prescription_days": 30,

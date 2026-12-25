@@ -62,9 +62,11 @@ def test_sertolizumab_grup_b(motor, ad):
     assert yanit.genel_durum == "UYGUN"
 
 
-def test_sertolizumab_yanlis_brans_kesinti(motor):
+def test_sertolizumab_yanlis_brans_uyari(motor):
+    # Beklenti değişti (motor geliştirmeleri, Aşama 2): GRUP_B icd_branslari ile M06 tanısında
+    # branş dışı yazım KESİNTİ değil UYARI (SUT 4.2.1.C-1 rapora dayalı yazım izinleri).
     yanit = motor.analiz_et(adalimumab_girdi(ilac_adi="Certolizumab 200 mg", hekim_brans="Aile Hekimliği"))
-    assert tek_kural(yanit, "HEKIM_BRANS").durum == "KESINTI_RISKI"
+    assert tek_kural(yanit, "HEKIM_BRANS").durum == "UYARI"
 
 
 def test_sertolizumab_anahtar_kelime_notu():

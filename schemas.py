@@ -21,6 +21,11 @@ class GecmisIlac(BaseModel):
 
     ilac_adi: str = Field(..., min_length=2)
     kullanim_gun: int = Field(..., ge=0, description="Toplam kullanım süresi (gün)")
+    son_kullanim_tarihi: Optional[date] = Field(
+        default=None,
+        description=("İlacın son kullanıldığı/alındığı tarih (isteğe bağlı). Birlikte ödenmez kontrolü "
+                     "son N gün içindeki kayıtları dikkate alır; boşsa tarih bilinmiyor sayılır."),
+    )
 
 
 class ReceteGirdi(BaseModel):
@@ -47,6 +52,13 @@ class ReceteGirdi(BaseModel):
     ilac_adi: str = Field(..., min_length=2, description="İlaç adı veya etken madde")
     icd_kodu: str = Field(..., min_length=3, description="ICD-10 tanı kodu (örn. E11.6)")
     hekim_brans: str = Field(..., min_length=2, description="Reçeteyi yazan hekimin branşı")
+    rapor_duzenleyen_brans: Optional[str] = Field(
+        default=None, min_length=2, max_length=100,
+        description=(
+            "Raporu düzenleyen uzman hekimin branşı (reçeteyi yazan hekimden farklı olabilir). "
+            "Boş = bilinmiyor; rapor düzenleyen branş kuralı olan ilaçlarda UYARI üretir."
+        ),
+    )
     rapor_metni: Optional[str] = Field(
         default=None, description="İlaç kullanım raporundaki serbest metin"
     )
@@ -57,6 +69,11 @@ class ReceteGirdi(BaseModel):
     recete_gun_sayisi: Optional[int] = Field(default=None, gt=0, description="Reçete süresi (gün)")
     gecmis_ilaclar: List[GecmisIlac] = Field(
         default_factory=list, description="Hastanın daha önce kullandığı ilaçlar"
+    )
+    ayni_recetedeki_ilaclar: List[Annotated[str, Field(min_length=2, max_length=120)]] = Field(
+        default_factory=list, max_length=20,
+        description=("Aynı reçetedeki diğer ilaçların adları (en fazla 20, her biri en fazla 120 karakter). "
+                     "Yalnızca ilaç adı yazın; hasta bilgisi girmeyin. Birlikte ödenmez kontrolünde kullanılır."),
     )
     # --- Reçete ve rapor bilgileri (hepsi isteğe bağlı; eksikse ilgili kural UYARI üretir) ---
     recete_tarihi: Optional[date] = Field(default=None, description="Reçetenin yazıldığı tarih")

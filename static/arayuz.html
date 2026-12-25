@@ -101,6 +101,22 @@
           <p class="hata" id="hata-hekim_brans" aria-live="polite"></p>
         </div>
 
+        <div class="alan">
+          <label for="rapor_duzenleyen_brans">Raporu düzenleyen branş</label>
+          <input type="text" id="rapor_duzenleyen_brans" name="rapor_duzenleyen_brans" list="brans-listesi"
+                 aria-describedby="ipucu-rapor-brans hata-rapor_duzenleyen_brans">
+          <p class="ipucu" id="ipucu-rapor-brans">Reçeteyi yazan hekimden farklı olabilir. Boşsa bilinmiyor sayılır.</p>
+          <p class="hata" id="hata-rapor_duzenleyen_brans" aria-live="polite"></p>
+        </div>
+
+        <div class="alan tam">
+          <label for="ayni_recetedeki_ilaclar">Aynı reçetedeki diğer ilaçlar</label>
+          <textarea id="ayni_recetedeki_ilaclar" name="ayni_recetedeki_ilaclar"
+                    aria-describedby="ipucu-ayni-recete hata-ayni_recetedeki_ilaclar"></textarea>
+          <p class="ipucu" id="ipucu-ayni-recete">Her satıra bir ilaç adı (en fazla 20). Yalnızca ilaç adı yazın, hasta bilgisi girmeyin. Birlikte ödenmez kontrolünde kullanılır.</p>
+          <p class="hata" id="hata-ayni_recetedeki_ilaclar" aria-live="polite"></p>
+        </div>
+
         <div class="alan tam">
           <label for="rapor_metni">Rapor metni</label>
           <textarea id="rapor_metni" name="rapor_metni" aria-describedby="ipucu-rapor hata-rapor_metni"></textarea>
@@ -420,7 +436,8 @@
     }
   },
   "KESINTI_RISKI": {
-    "tarih_gun_once": { "tahlil_tarihi": 20, "recete_tarihi": 0, "teslim_tarihi": 0 },
+    "tarih_gun_once": { "tahlil_tarihi": 20, "recete_tarihi": 0, "teslim_tarihi": 0,
+                        "rapor_baslangic_tarihi": 400, "rapor_bitis_tarihi": 35 },
     "girdi": {
       "ilac_adi": "Adalimumab 40 mg kullanıma hazır enjektör",
       "icd_kodu": "M06.9",

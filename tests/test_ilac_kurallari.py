@@ -41,8 +41,14 @@ def test_gercek_dosya_yalnizca_verilen_uc_giris(ilacli_motor):
     veri = ilacli_motor.ilac_kurallari
     assert veri["yasakli_icd_onekleri"] == []
     tanimlar = {t["ilac_kodu"]: t for t in veri["ilaclar"]}
-    assert set(tanimlar) == {"METFORMIN_1000", "METFORMIN_500", "NEXIUM_40", "ZODINASIL"}
-    tanimlar.pop("ZODINASIL")
+    # Beklenti değişti: SUT 4.2 motor geliştirmeleriyle yeni girişler eklendi (SGLT2, DPP-4,
+    # analog insülin, pioglitazon, yüksek doz statinler; hepsi eczacı onayı bekliyor). Alanları
+    # tests/test_motor_gelistirmeleri.py'de sınanır; aşağıdaki kontroller ilk üç giriş içindir.
+    yeni = {k for k in tanimlar if k not in {"METFORMIN_1000", "METFORMIN_500", "NEXIUM_40", "ZODINASIL"}}
+    assert {"METFORMIN_1000", "METFORMIN_500", "NEXIUM_40", "ZODINASIL"} <= set(tanimlar)
+    assert all("onay" in tanimlar[k]["not"].lower() for k in yeni), yeni
+    for k in yeni | {"ZODINASIL"}:
+        tanimlar.pop(k)
     assert (tanimlar["METFORMIN_1000"]["guc_mg"], tanimlar["METFORMIN_1000"]["max_gunluk_tablet"]) == (1000, 3)
     assert (tanimlar["METFORMIN_500"]["guc_mg"], tanimlar["METFORMIN_500"]["max_gunluk_tablet"]) == (500, 4)
     assert tanimlar["NEXIUM_40"]["kutu_secenekleri"] == [14, 28]

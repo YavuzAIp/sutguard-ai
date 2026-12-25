@@ -129,11 +129,23 @@ def test_ilac_tani_uyumsuzlugu(motor):
 # Branş testleri eskiden metformin (GRUP_A_DIABET) ile yapılıyordu. Bu grubun branş listesi
 # boşaltıldığı için (SUT 4.2.38) grup branş kuralı artık yalnız GRUP_B_ROMATOLOJI'de var.
 def test_yanlis_hekim_bransi(motor):
+    # Beklenti değişti: GRUP_B'ye tanıya göre branş eşlemesi (icd_branslari) eklendi; M06 tanısında
+    # branş dışı yazım SUT 4.2.1.C-1 (6), (9), (10), (11) rapora dayalı yazım izinleri nedeniyle
+    # KESİNTİ değil UYARI (eczacı onayı bekliyor). Eşleme dışındaki tanıda eski KESİNTİ yolu
+    # aşağıdaki test_yanlis_hekim_bransi_eslesmeyen_tanida_kesinti'de sınanır.
     yanit = motor.analiz_et(adalimumab_girdi(hekim_brans="Kardiyoloji"))
 
-    assert tek_kural(yanit, "HEKIM_BRANS").durum == "KESINTI_RISKI"
-    assert yanit.genel_durum == "KESINTI_RISKI"
-    assert yanit.risk_seviyesi == "YUKSEK"
+    assert tek_kural(yanit, "HEKIM_BRANS").durum == "UYARI"
+    assert yanit.genel_durum == "UYARI"
+    assert yanit.risk_seviyesi == "ORTA"
+
+
+def test_yanlis_hekim_bransi_eslesmeyen_tanida_kesinti(motor):
+    # icd_branslari kaydıyla eşleşmeyen ana tanıda required_doctor_specialties (eski davranış)
+    yanit = motor.analiz_et(adalimumab_girdi(hekim_brans="Kardiyoloji", icd_kodu="E11"))
+    k = tek_kural(yanit, "HEKIM_BRANS")
+    assert (k.durum, k.mesaj) == ("KESINTI_RISKI", "'Kardiyoloji' branşı bu ilacı yazmaya yetkili değil.")
+    assert yanit.genel_durum == "KESINTI_RISKI" and yanit.risk_seviyesi == "YUKSEK"
 
 
 def test_brans_turkce_karakter_ve_harf_duyarsiz(motor):
