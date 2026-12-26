@@ -283,7 +283,10 @@ async def dogrulama_hatasi(request: Request, hata: RequestValidationError):
     """Auth, Medula, hasta, asistan ve ilaç arama uç noktalarında 422 yanıtı girilen değeri (şifre,
     reçete no, hasta kodu, şikayet metni, arama metni) geri yazmaz."""
     if not request.url.path.startswith((AUTH_ONEKI, MEDULA_ONEKI, HASTA_ONEKI, ASISTAN_ONEKI, ILAC_ONEKI)):
-        return await request_validation_exception_handler(request, hata)
+        # Reçete analizinde ilaç adı sınırı hataları (geçmiş listesi / benzersiz ad sayısı) ilaç
+        # adlarını geri yazmasın; diğer 422'ler eskisi gibi.
+        if not any(h["loc"] == ("body",) or "gecmis_ilaclar" in h["loc"][:2] for h in hata.errors()):
+            return await request_validation_exception_handler(request, hata)
     detay = [{k: v for k, v in h.items() if k not in ("input", "ctx", "url")} for h in hata.errors()]
     return JSONResponse(status_code=422, content={"detail": detay})
 
@@ -316,9 +319,10 @@ def recete_analiz(
     else:
         kaynak = hasta_deposu.ilac_gecmisi if hasta_deposu is not None else None
     # Marka -> etkin madde (EK-4/A tablosu); motor yalnızca sut_rules.json ilac_cozumleme.aktif iken kullanır
-    cozumleyici = ek4a_deposu.ilac_cozumle if ek4a_deposu is not None else None
+    # Toplu: ana ilaç, aynı reçetedeki diğer ilaçlar ve geçmiş ilaçlar istek başına tek sorguda çözülür
+    toplu = ek4a_deposu.ilac_cozumle_toplu if ek4a_deposu is not None else None
     try:
-        yanit = kural_motoru.analiz_et(girdi, gecmis_kaynagi=kaynak, ilac_cozumleyici=cozumleyici)
+        yanit = kural_motoru.analiz_et(girdi, gecmis_kaynagi=kaynak, ilac_cozumleyici_toplu=toplu)
     except Exception as hata:
         raise HTTPException(status_code=500, detail=f"Analiz sırasında hata: {hata}")
     if istatistik_deposu is not None:

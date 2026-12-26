@@ -15,7 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -63,6 +63,15 @@ def ad_guc_oneki(ad_normal: str) -> str:
     """Normalize addaki ilk güç ifadesine kadar olan önek; güç yoksa adın kendisi."""
     e = _GUC.search(ad_normal)
     return ad_normal[:e.end()] if e else ad_normal
+
+
+ONEK_EN_AZ_AD = 3
+
+
+def onek_kullanilir(onek: str) -> bool:
+    """Önekte güçten önceki ad kısmı (boşluksuz) en az ONEK_EN_AZ_AD karakter mi."""
+    e = _GUC.search(onek)
+    return len((onek[:e.start()] if e else onek).replace(" ", "")) >= ONEK_EN_AZ_AD
 
 
 # ------------------------------------------------------------------ Normalizasyon
@@ -342,28 +351,47 @@ class Ek4aDeposu:
         Birden fazla ürün eşleşirse hepsinin etken_madde'si aynıysa döner; farklıysa, biri
         NULL'sa ya da hiç eşleşme yoksa None (tahmin yok). Okuma hatasında Ek4aHatasi.
         """
-        ad = cozumleme_adi(ilac_adi)
-        if not ad:
-            return None
+        return self.ilac_cozumle_toplu([ilac_adi])[ilac_adi]
+
+    def ilac_cozumle_toplu(self, adlar: Sequence[str]) -> Dict[str, Optional[Dict[str, Any]]]:
+        """
+        ilac_cozumle'nin toplu hali: tüm adlar için TEK sorgu (tam adlar + "ad güç" önekleri),
+        eşleştirme kuralları ilac_cozumle ile aynıdır. Dönüş: {ad: sonuç ya da None}; tekrar eden
+        ad bir kez çözülür. Okuma hatasında Ek4aHatasi (ayrıntı ve adlar mesaja yazılmaz).
+        """
+        normal = {ad: cozumleme_adi(ad) for ad in dict.fromkeys(adlar)}
+        tum = {n: ad_guc_oneki(n) for n in set(normal.values()) if n}
+        if not tum:
+            return {ad: None for ad in normal}
+        # Önek eşleşmesi yalnızca güçten önceki ad kısmı en az ONEK_EN_AZ_AD karakterse; daha kısa
+        # adlar yalnızca tam adla eşleşir (çok satır dönmesin), yoksa çözümlenmeden kalır.
+        onekler = {n: o for n, o in tum.items() if onek_kullanilir(o)}
         t = Ek4aIlac.__table__
-        sutunlar = (t.c.etken_madde, t.c.etken_madde_onay)
+        kosul = or_(t.c.ilac_adi_normal.in_(sorted(set(tum) | set(onekler.values()))),
+                    *(t.c.ilac_adi_normal.like(f"{_like_kacir(o)} %", escape="\\")
+                      for o in sorted(set(onekler.values()))))
         try:
             with self._engine.connect() as b:
-                satirlar = b.execute(select(*sutunlar).where(t.c.ilac_adi_normal == ad)).all()
-                if not satirlar:
-                    onek = ad_guc_oneki(ad)
-                    satirlar = b.execute(select(*sutunlar).where(
-                        (t.c.ilac_adi_normal == onek)
-                        | t.c.ilac_adi_normal.like(f"{_like_kacir(onek)} %", escape="\\"))).all()
+                satirlar = b.execute(select(t.c.ilac_adi_normal, t.c.etken_madde, t.c.etken_madde_onay)
+                                     .where(kosul)).all()
         except SQLAlchemyError as hata:
             raise Ek4aHatasi("EK-4/A tablosu okunamadı.") from hata
-        degerler = {tuple(s.etken_madde) if s.etken_madde else None for s in satirlar}
-        if len(degerler) != 1 or None in degerler:
-            return None
-        return {
-            "etken_madde": list(next(iter(degerler))),
-            "onay_bekliyor": any(s.etken_madde_onay != "onayli" for s in satirlar),
-        }
+
+        def coz(n: str) -> Optional[Dict[str, Any]]:
+            eslesen = [s for s in satirlar if s.ilac_adi_normal == n]
+            if not eslesen and n in onekler:
+                o = onekler[n]
+                eslesen = [s for s in satirlar if s.ilac_adi_normal == o or s.ilac_adi_normal.startswith(o + " ")]
+            degerler = {tuple(s.etken_madde) if s.etken_madde else None for s in eslesen}
+            if len(degerler) != 1 or None in degerler:
+                return None
+            return {
+                "etken_madde": list(next(iter(degerler))),
+                "onay_bekliyor": any(s.etken_madde_onay != "onayli" for s in eslesen),
+            }
+
+        cozulmus = {n: coz(n) for n in tum}
+        return {ad: (cozulmus[n] if n else None) for ad, n in normal.items()}
 
 
 def ek4a_deposu_ortamdan() -> Optional[Ek4aDeposu]:

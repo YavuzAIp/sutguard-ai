@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from nlp_engine import klinik_degerleri_cikar
-from schemas import AnalizYaniti, GecmisIlac, ReceteGirdi, SutKuralSonuc
+from schemas import ILAC_AD_SINIRI, AnalizYaniti, GecmisIlac, ReceteGirdi, SutKuralSonuc
 
 
 class GecmisKaynagiHatasi(Exception):
@@ -27,6 +27,8 @@ class IlacCozumlemeHatasi(Exception):
 
 # İlaç adı -> {"etken_madde": [...], "onay_bekliyor": bool} ya da None (bulunamadı/belirsiz)
 IlacCozumleyici = Callable[[str], Optional[dict]]
+# Toplu: ad listesi -> {ad: sonuç ya da None}; bir istekteki tüm adlar tek çağrıda (tek sorgu)
+IlacCozumleyiciToplu = Callable[[List[str]], Dict[str, Optional[dict]]]
 _COZUMLEME_ALANLARI = frozenset({"aktif", "not"})
 
 _OPERATORLER = {
@@ -865,16 +867,18 @@ class SutKuralMotoru:
     def analiz_et(
         self, girdi: ReceteGirdi, gecmis_kaynagi: Optional[GecmisKaynagi] = None,
         ilac_cozumleyici: Optional[IlacCozumleyici] = None,
+        ilac_cozumleyici_toplu: Optional[IlacCozumleyiciToplu] = None,
     ) -> AnalizYaniti:
         """
         gecmis_kaynagi verilirse ve istekte hasta_kodu varsa, gecmis_ilaclar bu kaynaktan
         doldurulur (istekte elle gelen gecmis_ilaclar her zaman önceliklidir).
-        ilac_cozumleyici yalnızca sut_rules.json ilac_cozumleme.aktif true iken kullanılır.
+        ilac_cozumleyici / ilac_cozumleyici_toplu yalnızca sut_rules.json ilac_cozumleme.aktif true
+        iken kullanılır; toplu verilmişse o tercih edilir (istek başına tek çağrı).
         """
         girdi, hasta_sonucu = self._hasta_gecmisini_uygula(girdi, gecmis_kaynagi)
         # sut_rules.json ilac_cozumleme aktifse marka adına çözümlenen etkin maddeler ada eklenir;
         # sonraki tüm eşleşmeler (grup, ilaç bazlı tanım, birlikte ödenmez) mevcut haliyle çalışır.
-        girdi, cozumleme_sonucu = self._ilac_adini_cozumle(girdi, ilac_cozumleyici)
+        girdi, cozumleme_sonucu = self._ilac_adini_cozumle(girdi, ilac_cozumleyici, ilac_cozumleyici_toplu)
         degerler = klinik_degerleri_cikar(girdi.rapor_metni)
         grup_kodu = self.ilac_grubu_bul(girdi.ilac_adi)
         sonuclar: List[SutKuralSonuc] = []
@@ -985,32 +989,65 @@ class SutKuralMotoru:
         return self._yanit_olustur(grup_kodu, degerler, sonuclar, eksik_kontrol)
 
     # ------------------------------------------------- Marka adı -> etkin madde
+    @staticmethod
+    def _etkenli_ad(ad: str, sonuc: Optional[dict]) -> Optional[str]:
+        """Çözümlenmişse 'AD [etken: a, b]', değilse None (ad olduğu gibi bırakılır)."""
+        if not sonuc or not sonuc.get("etken_madde"):
+            return None
+        return f"{ad} [etken: {', '.join(sonuc['etken_madde'])}]"
+
     def _ilac_adini_cozumle(
-        self, girdi: ReceteGirdi, cozumleyici: Optional[IlacCozumleyici]
+        self, girdi: ReceteGirdi, cozumleyici: Optional[IlacCozumleyici],
+        toplu: Optional[IlacCozumleyiciToplu] = None,
     ) -> Tuple[ReceteGirdi, Optional[SutKuralSonuc]]:
-        """Kapalıysa girdi aynen döner ve kart üretilmez (eski davranış). Açıksa bilgi kartı
-        (UYGUN) üretilir; çözülemeyen ad olduğu gibi değerlendirilir."""
+        """Kapalıysa girdi aynen döner ve kart üretilmez (eski davranış). Açıksa ana ilaç, aynı
+        reçetedeki diğer ilaçlar ve geçmiş ilaçlar TEK çağrıda çözülür (toplu verilmişse tek toplu
+        sorgu; yoksa her benzersiz ad için cozumleyici). Tek bir bilgi kartı (UYGUN) üretilir; diğer
+        ilaçlar için yalnızca sayılar yazılır, ad yazılmaz. Çözülemeyen ad olduğu gibi kalır."""
         if not (self.kural_seti.get("ilac_cozumleme") or {}).get("aktif"):
             return girdi, None
         kod, ad = "ILAC_COZUMLEME", "Marka → Etkin Madde"
         degismedi = "ilaç adı olduğu gibi değerlendirildi"
-        if cozumleyici is None:
+        if cozumleyici is None and toplu is None:
             return girdi, _sonuc(kod, ad, "UYGUN",
                                  f"Bilgi: marka→etkin madde çözülemedi, veritabanı yok; {degismedi}.")
+        digerleri = list(dict.fromkeys(
+            a for a in [*girdi.ayni_recetedeki_ilaclar, *(g.ilac_adi for g in girdi.gecmis_ilaclar)]
+            if a.strip()))
+        adlar = list(dict.fromkeys([girdi.ilac_adi, *digerleri]))
+        # Veritabanından gelen geçmiş şema sınırından geçmez: fazlası çözümlenmeden kalır.
+        asildi = len(adlar) > ILAC_AD_SINIRI
+        adlar = adlar[:ILAC_AD_SINIRI]
         try:
-            sonuc = cozumleyici(girdi.ilac_adi)
+            cozum = toplu(adlar) if toplu is not None else {a: cozumleyici(a) for a in adlar}
         except IlacCozumlemeHatasi:
             return girdi, _sonuc(kod, ad, "UYGUN",
                                  f"Bilgi: marka→etkin madde çözülemedi, veritabanına ulaşılamadı; {degismedi}.")
-        if not sonuc or not sonuc.get("etken_madde"):
-            return girdi, _sonuc(kod, ad, "UYGUN",
-                                 f"Bilgi: '{girdi.ilac_adi}' için etkin madde bulunamadı ya da belirsiz; {degismedi}.")
-        etken = ", ".join(sonuc["etken_madde"])
-        onay = f" ({ONAY_BEKLIYOR})" if sonuc.get("onay_bekliyor") else ""
-        yeni = girdi.model_copy(update={"ilac_adi": f"{girdi.ilac_adi} [etken: {etken}]"})
-        return yeni, _sonuc(kod, ad, "UYGUN",
-                            f"Bilgi: '{girdi.ilac_adi}' etkin madde olarak çözüldü: {etken}{onay}; "
-                            "kurallar bu etkin maddeyle de eşleştirildi.")
+
+        sonuc = cozum.get(girdi.ilac_adi)
+        yeni_ad = self._etkenli_ad(girdi.ilac_adi, sonuc)
+        if yeni_ad is None:
+            mesaj = f"Bilgi: '{girdi.ilac_adi}' için etkin madde bulunamadı ya da belirsiz; {degismedi}."
+        else:
+            etken = ", ".join(sonuc["etken_madde"])
+            onay = f" ({ONAY_BEKLIYOR})" if sonuc.get("onay_bekliyor") else ""
+            mesaj = (f"Bilgi: '{girdi.ilac_adi}' etkin madde olarak çözüldü: {etken}{onay}; "
+                     "kurallar bu etkin maddeyle de eşleştirildi.")
+        guncelle = {} if yeni_ad is None else {"ilac_adi": yeni_ad}
+        if digerleri:
+            yeni = {a: self._etkenli_ad(a, cozum.get(a)) for a in digerleri}
+            cozulen = [a for a in digerleri if yeni[a]]
+            bekleyen = sum(1 for a in cozulen if cozum[a].get("onay_bekliyor"))
+            guncelle["ayni_recetedeki_ilaclar"] = [yeni.get(a) or a for a in girdi.ayni_recetedeki_ilaclar]
+            guncelle["gecmis_ilaclar"] = [
+                g.model_copy(update={"ilac_adi": yeni[g.ilac_adi]}) if yeni.get(g.ilac_adi) else g
+                for g in girdi.gecmis_ilaclar]
+            mesaj += (f" Diğer ilaçlar (aynı reçete ve geçmiş): {len(cozulen)} ilaç adı etkin maddesine "
+                      f"çözümlendi" + (f" ({bekleyen} tanesi {ONAY_BEKLIYOR})" if bekleyen else "")
+                      + f"; {len(digerleri) - len(cozulen)} ilaç adı çözümlenemedi.")
+            if asildi:
+                mesaj += f" En fazla {ILAC_AD_SINIRI} farklı ad çözümlenir; fazlası denenmedi."
+        return (girdi.model_copy(update=guncelle) if guncelle else girdi), _sonuc(kod, ad, "UYGUN", mesaj)
 
     # ---------------------------------------------------------- Birlikte ödenmez
     @staticmethod

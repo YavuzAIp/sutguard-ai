@@ -3,7 +3,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Union
 
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Düz sayı: "2", "1,5", "1.5" (rapor dozunda tablet/gün olarak okunur)
 _DUZ_SAYI = re.compile(r"\s*-?\d+(?:[.,]\d+)?\s*")
@@ -14,6 +14,11 @@ RiskSeviyesi = Literal["DUSUK", "ORTA", "YUKSEK"]
 # Takma hasta kodu: harf öneki + tire + rakam (örn. HASTA-0001). Ad-soyad veya
 # 11 haneli T.C. kimlik numarası bu desene uymaz; yanlışlıkla gerçek kimlik girilmesini önler.
 HASTA_KODU_DESENI = r"^[A-Za-z]{2,10}-\d{1,8}$"
+
+# Tek istekte marka→etkin madde çözümlemesine girecek benzersiz ilaç adı üst sınırı (ana ilaç +
+# aynı reçetedekiler + geçmiş). Geçmiş listesi de en fazla bu kadar kayıt alır.
+ILAC_AD_SINIRI = 100
+ILAC_AD_SINIRI_MESAJI = f"Tek istekte en fazla {ILAC_AD_SINIRI} farklı ilaç adı gönderilebilir."
 
 
 class GecmisIlac(BaseModel):
@@ -68,7 +73,8 @@ class ReceteGirdi(BaseModel):
     gunluk_doz: Optional[float] = Field(default=None, gt=0, description="Reçetedeki günlük doz")
     recete_gun_sayisi: Optional[int] = Field(default=None, gt=0, description="Reçete süresi (gün)")
     gecmis_ilaclar: List[GecmisIlac] = Field(
-        default_factory=list, description="Hastanın daha önce kullandığı ilaçlar"
+        default_factory=list, max_length=ILAC_AD_SINIRI,
+        description=f"Hastanın daha önce kullandığı ilaçlar (en fazla {ILAC_AD_SINIRI} kayıt)",
     )
     ayni_recetedeki_ilaclar: List[Annotated[str, Field(min_length=2, max_length=120)]] = Field(
         default_factory=list, max_length=20,
@@ -157,6 +163,14 @@ class ReceteGirdi(BaseModel):
         if isinstance(deger, str) and _DUZ_SAYI.fullmatch(deger) and float(deger.replace(",", ".")) <= 0:
             raise ValueError("Rapordaki günlük doz 0'dan büyük olmalıdır.")
         return deger
+
+    @model_validator(mode="after")
+    def _benzersiz_ad_siniri(self):
+        """Ana ilaç + aynı reçete + geçmiş: benzersiz ad sayısı sınırı aşılırsa 422 (ad yazılmaz)."""
+        adlar = {self.ilac_adi, *self.ayni_recetedeki_ilaclar, *(g.ilac_adi for g in self.gecmis_ilaclar)}
+        if len(adlar) > ILAC_AD_SINIRI:
+            raise ValueError(ILAC_AD_SINIRI_MESAJI)
+        return self
 
     hasta_kodu: Optional[str] = Field(
         default=None,
