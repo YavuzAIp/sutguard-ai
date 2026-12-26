@@ -75,9 +75,11 @@ URUNLER = [
 # ------------------------------------------------------------------ Çapa listesi
 def test_gercek_capa_listesi():
     onekler = [c["marka_oneki"] for c in CAPALAR]
-    assert len(onekler) == 26 and len(set(onekler)) == 26
+    # Beklenti değişti: DAPADAP (dapagliflozin) çapası eklendi, 26 -> 27
+    assert len(onekler) == 27 and len(set(onekler)) == 27
     assert all("onayı bekliyor" in c["atif"] for c in CAPALAR)
     d = {c["marka_oneki"]: c["etken_madde"] for c in CAPALAR}
+    assert d["DAPADAP"] == d["FORXIGA"] == ["dapagliflozin"]
     assert d["GALVUS MET"] == ["vildagliptin", "metformin"] and d["LANTUS"] == ["insulin glargin"]
     assert d["ZODINASIL"] == ["zoledronik asit"] and d["CIMZIA"] == ["sertolizumab"]
     assert "lantus" not in (PROJE_KLASORU / "ilac_kurallari.json").read_text(encoding="utf-8").lower()
