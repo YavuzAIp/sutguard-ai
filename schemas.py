@@ -263,7 +263,8 @@ class AsistanDurumu(BaseModel):
 
 
 class Ek4aAramaKaydi(BaseModel):
-    """EK-4/A arama sonucu (yalnızca ilaç bilgisi; hasta verisi yok, etkin madde yok)."""
+    """EK-4/A arama sonucu (yalnızca ilaç bilgisi; hasta verisi yok). etken_madde çapa marka
+    listesinden/eşdeğer gruptan türetilmişse dolu, etken_madde_onay ile birlikte."""
 
     barkod: str
     ilac_adi: str
@@ -274,6 +275,9 @@ class Ek4aAramaKaydi(BaseModel):
     pasif: bool = Field(description="Pasiflenme tarihi bugün ya da daha önce")
     liste_surumu: str
     eslesme: Literal["barkod", "ad"]
+    etken_madde: Optional[List[str]] = Field(
+        default=None, description="Türetilmiş etkin madde(ler); yoksa null. Eczacı onayı gerekebilir.")
+    etken_madde_onay: Optional[Literal["bekliyor", "onayli"]] = None
 
 
 class Ek4aAramaYaniti(BaseModel):

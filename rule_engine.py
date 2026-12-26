@@ -20,6 +20,15 @@ class GecmisKaynagiHatasi(Exception):
 # hasta_kodu -> ilaç geçmişi; hasta yoksa None, erişim hatasında GecmisKaynagiHatasi.
 GecmisKaynagi = Callable[[str], Optional[List[GecmisIlac]]]
 
+
+class IlacCozumlemeHatasi(Exception):
+    """Marka adı -> etkin madde çözümleme kaynağına (örn. ilaç listesi veritabanı) erişilemedi."""
+
+
+# İlaç adı -> {"etken_madde": [...], "onay_bekliyor": bool} ya da None (bulunamadı/belirsiz)
+IlacCozumleyici = Callable[[str], Optional[dict]]
+_COZUMLEME_ALANLARI = frozenset({"aktif", "not"})
+
 _OPERATORLER = {
     "<": operator.lt,
     "<=": operator.le,
@@ -549,6 +558,13 @@ class SutKuralMotoru:
             self._grup_brans_alanlarini_dogrula(grup)
         if "birlikte_odenmez" in veri:
             self._birlikte_odenmez_dogrula(veri["birlikte_odenmez"])
+        if "ilac_cozumleme" in veri:
+            bolum = veri["ilac_cozumleme"]
+            yer = f"{self.kural_yolu.name}: ilac_cozumleme"
+            if not isinstance(bolum, dict) or not isinstance(bolum.get("aktif"), bool):
+                raise ValueError(f"{yer} nesne olmalı ve 'aktif' true ya da false olmalı.")
+            if set(bolum) - _COZUMLEME_ALANLARI:
+                raise ValueError(f"{yer}: bilinmeyen alan {sorted(set(bolum) - _COZUMLEME_ALANLARI)}.")
         rutin = veri.get("rutin_kontrol_onekleri", [])
         if not isinstance(rutin, list) or not all(isinstance(x, str) and x.strip() for x in rutin):
             raise ValueError(f"{self.kural_yolu.name}: 'rutin_kontrol_onekleri' dizgi listesi olmalı.")
@@ -847,13 +863,18 @@ class SutKuralMotoru:
 
     # ----------------------------------------------------------------- Analiz
     def analiz_et(
-        self, girdi: ReceteGirdi, gecmis_kaynagi: Optional[GecmisKaynagi] = None
+        self, girdi: ReceteGirdi, gecmis_kaynagi: Optional[GecmisKaynagi] = None,
+        ilac_cozumleyici: Optional[IlacCozumleyici] = None,
     ) -> AnalizYaniti:
         """
         gecmis_kaynagi verilirse ve istekte hasta_kodu varsa, gecmis_ilaclar bu kaynaktan
         doldurulur (istekte elle gelen gecmis_ilaclar her zaman önceliklidir).
+        ilac_cozumleyici yalnızca sut_rules.json ilac_cozumleme.aktif true iken kullanılır.
         """
         girdi, hasta_sonucu = self._hasta_gecmisini_uygula(girdi, gecmis_kaynagi)
+        # sut_rules.json ilac_cozumleme aktifse marka adına çözümlenen etkin maddeler ada eklenir;
+        # sonraki tüm eşleşmeler (grup, ilaç bazlı tanım, birlikte ödenmez) mevcut haliyle çalışır.
+        girdi, cozumleme_sonucu = self._ilac_adini_cozumle(girdi, ilac_cozumleyici)
         degerler = klinik_degerleri_cikar(girdi.rapor_metni)
         grup_kodu = self.ilac_grubu_bul(girdi.ilac_adi)
         sonuclar: List[SutKuralSonuc] = []
@@ -901,6 +922,8 @@ class SutKuralMotoru:
 
         if hasta_sonucu is not None:
             sonuclar.append(hasta_sonucu)
+        if cozumleme_sonucu is not None:
+            sonuclar.append(cozumleme_sonucu)
 
         # Reçete düzeyindeki kurallar: ilaç grubundan bağımsız, her reçeteye uygulanır.
         sonuclar.append(self._kontrol_recete_gecerlilik(girdi))
@@ -960,6 +983,34 @@ class SutKuralMotoru:
         sonuclar.extend(self._kontrol_onceki_ilac(girdi, grup))
 
         return self._yanit_olustur(grup_kodu, degerler, sonuclar, eksik_kontrol)
+
+    # ------------------------------------------------- Marka adı -> etkin madde
+    def _ilac_adini_cozumle(
+        self, girdi: ReceteGirdi, cozumleyici: Optional[IlacCozumleyici]
+    ) -> Tuple[ReceteGirdi, Optional[SutKuralSonuc]]:
+        """Kapalıysa girdi aynen döner ve kart üretilmez (eski davranış). Açıksa bilgi kartı
+        (UYGUN) üretilir; çözülemeyen ad olduğu gibi değerlendirilir."""
+        if not (self.kural_seti.get("ilac_cozumleme") or {}).get("aktif"):
+            return girdi, None
+        kod, ad = "ILAC_COZUMLEME", "Marka → Etkin Madde"
+        degismedi = "ilaç adı olduğu gibi değerlendirildi"
+        if cozumleyici is None:
+            return girdi, _sonuc(kod, ad, "UYGUN",
+                                 f"Bilgi: marka→etkin madde çözülemedi, veritabanı yok; {degismedi}.")
+        try:
+            sonuc = cozumleyici(girdi.ilac_adi)
+        except IlacCozumlemeHatasi:
+            return girdi, _sonuc(kod, ad, "UYGUN",
+                                 f"Bilgi: marka→etkin madde çözülemedi, veritabanına ulaşılamadı; {degismedi}.")
+        if not sonuc or not sonuc.get("etken_madde"):
+            return girdi, _sonuc(kod, ad, "UYGUN",
+                                 f"Bilgi: '{girdi.ilac_adi}' için etkin madde bulunamadı ya da belirsiz; {degismedi}.")
+        etken = ", ".join(sonuc["etken_madde"])
+        onay = f" ({ONAY_BEKLIYOR})" if sonuc.get("onay_bekliyor") else ""
+        yeni = girdi.model_copy(update={"ilac_adi": f"{girdi.ilac_adi} [etken: {etken}]"})
+        return yeni, _sonuc(kod, ad, "UYGUN",
+                            f"Bilgi: '{girdi.ilac_adi}' etkin madde olarak çözüldü: {etken}{onay}; "
+                            "kurallar bu etkin maddeyle de eşleştirildi.")
 
     # ---------------------------------------------------------- Birlikte ödenmez
     @staticmethod

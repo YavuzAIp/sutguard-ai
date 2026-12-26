@@ -2,8 +2,10 @@
 EK-4/A "Bedeli Ödenecek İlaçlar Listesi" ana tablosu: hücre ayrıştırma, normalizasyon ve arama.
 
 - Hasta verisi YOKTUR: yalnızca ilaç adı, barkod ve liste bilgileri.
-- Etkin madde bu listede yoktur; ilaç adından TAHMİN EDİLMEZ (etken_madde NULL kalır).
+- Etkin madde bu listede yoktur; ilaç adından TAHMİN EDİLMEZ. Yükleyici etken_madde yazmaz;
+  etken_madde_turet.py çapa marka listesi + eşdeğer grup yayılımıyla doldurur (onay bekliyor).
 - Kural motoru bu tabloyu okumaz (sut_rules.json'daki ek4a_kontrol yalnızca yapılandırma, aktif:false).
+  ilac_cozumleme aktifse uygulama Ek4aDeposu.ilac_cozumle'yi motora çözümleyici olarak verir.
 - Excel okuma (openpyxl) ek4a_yukle.py'dedir; bu modül sunucuda openpyxl gerektirmez.
 """
 import os
@@ -18,6 +20,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from db import Ek4aIlac, veritabani_motoru
+from rule_engine import IlacCozumlemeHatasi
 
 # Ham dosyada başlık 3. satırda, 16 sütun; sütunlar KONUMA göre okunur.
 BASLIK_SATIRI = 3
@@ -42,8 +45,24 @@ def _tr_sayi(metin: str) -> float:
     return float(metin)
 
 
-class Ek4aHatasi(Exception):
+class Ek4aHatasi(IlacCozumlemeHatasi):
     """EK-4/A tablosu okunamadı (ayrıntı dışarı sızdırılmaz)."""
+
+
+# "ad güç" öneki: ilk güç ifadesine (sayı + birim) kadar olan kısım ("jardiance 10 mg")
+_GUC = re.compile(r"\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)* ?(?:mg|mcg|g|ml|iu|ui|u)\b")
+_BITISIK_BIRIM = re.compile(r"(\d)(mg|mcg|ml|iu|ui)\b")
+
+
+def cozumleme_adi(ilac_adi: Optional[str]) -> str:
+    """ad_normalize + sayıya bitişik birimi ayırır ('10mg' -> '10 mg')."""
+    return _BITISIK_BIRIM.sub(r"\1 \2", ad_normalize(ilac_adi))
+
+
+def ad_guc_oneki(ad_normal: str) -> str:
+    """Normalize addaki ilk güç ifadesine kadar olan önek; güç yoksa adın kendisi."""
+    e = _GUC.search(ad_normal)
+    return ad_normal[:e.end()] if e else ad_normal
 
 
 # ------------------------------------------------------------------ Normalizasyon
@@ -311,8 +330,40 @@ class Ek4aDeposu:
                 "pasif": k.pasiflenme_tarihi is not None and k.pasiflenme_tarihi <= bugun,
                 "liste_surumu": k.liste_surumu,
                 "eslesme": "barkod" if barkod and k.barkod == barkod else "ad",
+                "etken_madde": k.etken_madde,
+                "etken_madde_onay": k.etken_madde_onay,
             })
         return cikti
+
+    def ilac_cozumle(self, ilac_adi: str) -> Optional[Dict[str, Any]]:
+        """
+        Marka adı -> etkin madde: {"etken_madde": [...], "onay_bekliyor": bool} ya da None.
+        Önce normalize adın TAM eşleşmesi, yoksa "ad güç" öneki (kelime sınırında) aranır.
+        Birden fazla ürün eşleşirse hepsinin etken_madde'si aynıysa döner; farklıysa, biri
+        NULL'sa ya da hiç eşleşme yoksa None (tahmin yok). Okuma hatasında Ek4aHatasi.
+        """
+        ad = cozumleme_adi(ilac_adi)
+        if not ad:
+            return None
+        t = Ek4aIlac.__table__
+        sutunlar = (t.c.etken_madde, t.c.etken_madde_onay)
+        try:
+            with self._engine.connect() as b:
+                satirlar = b.execute(select(*sutunlar).where(t.c.ilac_adi_normal == ad)).all()
+                if not satirlar:
+                    onek = ad_guc_oneki(ad)
+                    satirlar = b.execute(select(*sutunlar).where(
+                        (t.c.ilac_adi_normal == onek)
+                        | t.c.ilac_adi_normal.like(f"{_like_kacir(onek)} %", escape="\\"))).all()
+        except SQLAlchemyError as hata:
+            raise Ek4aHatasi("EK-4/A tablosu okunamadı.") from hata
+        degerler = {tuple(s.etken_madde) if s.etken_madde else None for s in satirlar}
+        if len(degerler) != 1 or None in degerler:
+            return None
+        return {
+            "etken_madde": list(next(iter(degerler))),
+            "onay_bekliyor": any(s.etken_madde_onay != "onayli" for s in satirlar),
+        }
 
 
 def ek4a_deposu_ortamdan() -> Optional[Ek4aDeposu]:

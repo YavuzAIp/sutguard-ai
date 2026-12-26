@@ -473,10 +473,12 @@ def test_uc_nokta_arama(api):
     y = api.get(ARA_URL, params={"q": "örnekol", "limit": 1})
     assert y.status_code == 200
     sonuc = y.json()["sonuclar"]
+    # Beklenti değişti (etkin madde eşlemesi görevi): sonuçlara etken_madde ve etken_madde_onay
+    # eklendi; türetme yapılmamış tabloda ikisi de null döner.
     assert len(sonuc) == 1 and set(sonuc[0]) == {
         "barkod", "ilac_adi", "kamu_no", "esdeger_grup", "indirim_durumu", "pasiflenme_tarihi",
-        "pasif", "liste_surumu", "eslesme"}
-    assert "etken_madde" not in y.text
+        "pasif", "liste_surumu", "eslesme", "etken_madde", "etken_madde_onay"}
+    assert sonuc[0]["etken_madde"] is None and sonuc[0]["etken_madde_onay"] is None
     assert api.get(ARA_URL, params={"q": "9990000000011"}).json()["sonuclar"][0]["eslesme"] == "barkod"
 
 

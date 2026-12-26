@@ -166,12 +166,21 @@ class AuditLog(Base):
 
 # ------------------------------------------------------------ EK-4/A ilaç ana tablosu
 # SGK "Bedeli Ödenecek İlaçlar Listesi". Hasta verisi YOK. ek4a_yukle.py ile doldurulur.
-# etken_madde EK-4/A'da bulunmaz; addan tahmin edilmez, NULL kalır (ileride TİTCK verisi).
+# etken_madde EK-4/A'da bulunmaz; yükleyici yazmaz (NULL). etken_madde_turet.py çapa marka listesinden
+# (etken_madde_capalari.json) ve eşdeğer grup yayılımından türetir; addan tahmin yapılmaz.
 JSON_SUTUN = JSON().with_variant(JSONB(), "postgresql")
+ETKEN_MADDE_KAYNAKLARI = ("capa", "grup")
+ETKEN_MADDE_ONAYLARI = ("bekliyor", "onayli")
+# Yükleyici upsert'te bu sütunlara dokunmaz (türetilmiş/onaylanmış etkin madde ezilmesin)
+ETKEN_MADDE_SUTUNLARI = ("etken_madde", "etken_madde_kaynagi", "etken_madde_onay")
 
 
 class Ek4aIlac(Base):
     __tablename__ = "ek4a_ilac"
+    __table_args__ = (
+        CheckConstraint("etken_madde_kaynagi IN ('capa', 'grup')", name="ck_ek4a_etken_madde_kaynagi"),
+        CheckConstraint("etken_madde_onay IN ('bekliyor', 'onayli')", name="ck_ek4a_etken_madde_onay"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     kamu_no = Column(String(30))
@@ -191,7 +200,9 @@ class Ek4aIlac(Base):
     fiyat_dilimleri = Column(JSON_SUTUN)  # başlıklar olduğu gibi + değerler
     ozel_iskonto = Column(String(50))
     eczaci_iskonto = Column(String(50))
-    etken_madde = Column(Text)
+    etken_madde = Column(JSON_SUTUN)  # küçük harf ASCII liste: ["vildagliptin", "metformin"]
+    etken_madde_kaynagi = Column(String(10))  # "capa" | "grup" | NULL
+    etken_madde_onay = Column(String(10))  # "bekliyor" | "onayli" | NULL
     liste_surumu = Column(String(10), nullable=False, index=True)  # ör. 2026-10-02
     yuklenme_zamani = Column(DateTime, nullable=False)
 
@@ -228,8 +239,36 @@ def veritabani_motoru(url: str) -> Engine:
     return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
+# create_all var olan tabloya sütun eklemez. PostgreSQL'de önceki sürümle oluşturulmuş ek4a_ilac
+# tablosu bu adımlarla güncellenir (tekrar çalıştırılabilir). etken_madde TEXT -> JSONB dönüşümü
+# yalnızca sütun hâlâ TEXT ise yapılır; sütun şimdiye kadar hep NULL'dı (yükleyici yazmıyordu).
+# SQLite (testler) tabloyu sıfırdan oluşturur; adım yok.
+EK4A_POSTGRES_GOC = (
+    "ALTER TABLE ek4a_ilac ADD COLUMN IF NOT EXISTS etken_madde_kaynagi VARCHAR(10) "
+    "CONSTRAINT ck_ek4a_etken_madde_kaynagi CHECK (etken_madde_kaynagi IN ('capa', 'grup'))",
+    "ALTER TABLE ek4a_ilac ADD COLUMN IF NOT EXISTS etken_madde_onay VARCHAR(10) "
+    "CONSTRAINT ck_ek4a_etken_madde_onay CHECK (etken_madde_onay IN ('bekliyor', 'onayli'))",
+    "DO $$ BEGIN "
+    "IF (SELECT data_type FROM information_schema.columns "
+    "WHERE table_name = 'ek4a_ilac' AND column_name = 'etken_madde') = 'text' THEN "
+    "ALTER TABLE ek4a_ilac ALTER COLUMN etken_madde TYPE JSONB USING etken_madde::jsonb; "
+    "END IF; END $$",
+)
+
+
+def ek4a_sutunlarini_guncelle(engine: Engine) -> List[str]:
+    """PostgreSQL'de ek4a_ilac göç adımlarını uygular; çalıştırılan adımları döndürür."""
+    if engine.dialect.name != "postgresql":
+        return []
+    with engine.begin() as b:
+        for ifade in EK4A_POSTGRES_GOC:
+            b.exec_driver_sql(ifade)
+    return list(EK4A_POSTGRES_GOC)
+
+
 def tablolari_olustur(engine: Engine) -> List[str]:
     Base.metadata.create_all(engine)
+    ek4a_sutunlarini_guncelle(engine)
     return sorted(Base.metadata.tables)
 
 

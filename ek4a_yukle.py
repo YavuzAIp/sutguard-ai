@@ -7,6 +7,8 @@ Kullanım:
 - Bağlantı adresi yalnızca DATABASE_URL'den okunur ve ekrana/loga yazılmaz.
 - Tek işlemde (transaction) yüklenir: aynı barkod varsa güncellenir (upsert). Listede olmayan
   eski kayıtlara DOKUNULMAZ; bunların sayısı (liste_surumu farkı) raporda görünür.
+- Etkin madde sütunları (etken_madde, etken_madde_kaynagi, etken_madde_onay) güncellemede
+  korunur; yeni satırda NULL'dır (etken_madde_turet.py doldurur).
 - --kuru-calistir: veritabanına bağlanmaz/yazmaz; yalnızca sayıları yazdırır.
 - Çıktıda ilaç adları listelenmez; yalnızca sayılar.
 - Gerçek xlsx dosyası depoya konmaz (veri/ klasörü .gitignore'da).
@@ -23,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from db import Ek4aIlac, Ek4aSurum, veritabani_motoru
+from db import ETKEN_MADDE_SUTUNLARI, Ek4aIlac, Ek4aSurum, ek4a_sutunlarini_guncelle, veritabani_motoru
 from ek4a import BASLIK_SATIRI, AyristirmaOzeti, satirlari_ayristir
 
 PARTI = 500
@@ -63,7 +65,8 @@ def yukle(engine: Engine, ozet: AyristirmaOzeti, surum: str, dosya_adi: str,
     kayitlar = [{**k, "yuklenme_zamani": simdi} for k in ozet.gecerli_kayitlar()]
     insert = _upsert_ifadesi(engine)
     t = Ek4aIlac.__table__
-    guncellenecek = [c.name for c in t.columns if c.name not in ("id", "barkod")]
+    # Etkin madde sütunları (etken_madde_turet.py / eczacı onayı) yeniden yüklemede ezilmez
+    guncellenecek = [c.name for c in t.columns if c.name not in ("id", "barkod", *ETKEN_MADDE_SUTUNLARI)]
     with engine.begin() as b:
         once = b.scalar(select(func.count()).select_from(t))
         for i in range(0, len(kayitlar), PARTI):
@@ -140,6 +143,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         Ek4aIlac.__table__.create(motor, checkfirst=True)
         Ek4aSurum.__table__.create(motor, checkfirst=True)
+        ek4a_sutunlarini_guncelle(motor)  # PostgreSQL: eski tabloya etkin madde sütunları
         sonuc = yukle(motor, ozet, arg.surum, arg.dosya.name)
     except SQLAlchemyError:
         print("Veritabanı hatası: yükleme geri alındı, hiçbir satır yazılmadı.", file=sys.stderr)

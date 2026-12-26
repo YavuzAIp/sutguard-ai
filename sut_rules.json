@@ -14,6 +14,10 @@
   "yarim_gun_not": "Arife (yarım gün) mesai olduğu için iş günü sayılır; doğrulanacak.",
   "rutin_kontrol_onekleri": ["Z00"],
   "rutin_kontrol_not": "eczacı beyanı, SUT ile doğrulanmadı: rutin kontrol muayenesi tek başına ödenmez, ek tanı gerekli",
+  "ilac_cozumleme": {
+    "aktif": false,
+    "not": "marka adı → etkin madde; eczacı onayı bekliyor. Aktifken uygulama, ilaç listesi veritabanından (etken_madde_turet.py ile türetilen) etkin maddeleri ilaç adına '[etken: ...]' olarak ekler; veritabanı yoksa bilgi kartı yazılır."
+  },
   "birlikte_odenmez": {
     "gecmis_gun": 30,
     "gecmis_gun_onay_notu": "Geçmiş ilaçlarda 30 günlük pencere proje varsayımıdır, SUT'ta açık süre yok; eczacı onayı bekliyor. Geçmiş kaydında yalnızca UYARI üretilir.",

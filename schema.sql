@@ -132,8 +132,15 @@ CREATE TABLE audit_log (
 -- EK-4/A ilaç ana tablosu (SGK "Bedeli Ödenecek İlaçlar Listesi"). HASTA VERİSİ YOK.
 -- ek4a_yukle.py ile doldurulur. barkod metindir (baştaki sıfır / bilimsel gösterim sorunu yok).
 -- ilac_adi_normal: Türkçe harfler ASCII'ye çevrilmiş, küçük harf (unaccent gerekmez).
--- etken_madde EK-4/A'da yoktur; addan tahmin edilmez, NULL kalır.
--- Kural motoru bu tabloyu okumaz.
+-- etken_madde EK-4/A'da yoktur; yükleyici yazmaz. etken_madde_turet.py çapa marka listesinden
+-- (etken_madde_capalari.json) ve eşdeğer grup yayılımından türetir (küçük harf ASCII JSON dizi);
+-- tahmin yapılmaz. Türetilenler etken_madde_onay='bekliyor'; 'onayli' satırlar ezilmez.
+-- Kural motoru bu tabloyu doğrudan okumaz; sut_rules.json ilac_cozumleme aktifse uygulama
+-- çözümlenen etkin maddeyi ilaç adına ekler.
+-- Önceki sürümle oluşturulmuş tablo için (db.py EK4A_POSTGRES_GOC, db_init.py çalıştırır):
+--   ALTER TABLE ek4a_ilac ADD COLUMN IF NOT EXISTS etken_madde_kaynagi VARCHAR(10) ...;
+--   ALTER TABLE ek4a_ilac ADD COLUMN IF NOT EXISTS etken_madde_onay VARCHAR(10) ...;
+--   etken_madde TEXT ise: ALTER TABLE ek4a_ilac ALTER COLUMN etken_madde TYPE JSONB USING etken_madde::jsonb;
 -- -----------------------------------------------------------------------------
 CREATE TABLE ek4a_ilac (
     id                       SERIAL PRIMARY KEY,
@@ -154,9 +161,13 @@ CREATE TABLE ek4a_ilac (
     fiyat_dilimleri          JSONB,
     ozel_iskonto             VARCHAR(50),
     eczaci_iskonto           VARCHAR(50),
-    etken_madde              TEXT,
+    etken_madde              JSONB,
+    etken_madde_kaynagi      VARCHAR(10),
+    etken_madde_onay         VARCHAR(10),
     liste_surumu             VARCHAR(10) NOT NULL,
-    yuklenme_zamani          TIMESTAMP NOT NULL
+    yuklenme_zamani          TIMESTAMP NOT NULL,
+    CONSTRAINT ck_ek4a_etken_madde_kaynagi CHECK (etken_madde_kaynagi IN ('capa', 'grup')),
+    CONSTRAINT ck_ek4a_etken_madde_onay CHECK (etken_madde_onay IN ('bekliyor', 'onayli'))
 );
 
 CREATE INDEX ix_ek4a_ilac_ilac_adi_normal ON ek4a_ilac (ilac_adi_normal);

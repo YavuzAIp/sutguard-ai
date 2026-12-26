@@ -308,14 +308,17 @@ def recete_analiz(
     hasta_deposu: Optional[HastaDeposu] = Depends(get_hasta_deposu),
     istatistik_deposu: Optional[IstatistikDeposu] = Depends(get_istatistik_deposu),
     veri_kaynagi: Optional[VeriKaynagi] = Depends(get_veri_kaynagi),
+    ek4a_deposu: Optional[Ek4aDeposu] = Depends(get_ek4a_deposu),
 ) -> AnalizYaniti:
     # MEDULA_MOD açıksa (şu an yalnızca sahte) geçmiş o kaynaktan, değilse eskisi gibi veritabanından.
     if veri_kaynagi is not None:
         kaynak = veri_kaynagi.gecmis_kaynagi()
     else:
         kaynak = hasta_deposu.ilac_gecmisi if hasta_deposu is not None else None
+    # Marka -> etkin madde (EK-4/A tablosu); motor yalnızca sut_rules.json ilac_cozumleme.aktif iken kullanır
+    cozumleyici = ek4a_deposu.ilac_cozumle if ek4a_deposu is not None else None
     try:
-        yanit = kural_motoru.analiz_et(girdi, gecmis_kaynagi=kaynak)
+        yanit = kural_motoru.analiz_et(girdi, gecmis_kaynagi=kaynak, ilac_cozumleyici=cozumleyici)
     except Exception as hata:
         raise HTTPException(status_code=500, detail=f"Analiz sırasında hata: {hata}")
     if istatistik_deposu is not None:

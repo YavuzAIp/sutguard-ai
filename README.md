@@ -257,9 +257,26 @@ barkod ve liste bilgileri.
   - İndirim durumu metnindeki fazla boşluklar silinir.
   - Fiyat dilimi başlıkları olduğu gibi `fiyat_dilimleri` alanında saklanır; aralık eşikleri
     kodda sabit değildir.
-- **Etkin madde neden NULL:** EK-4/A'da etkin madde sütunu yoktur. İlaç adından tahmin etmek
-  yanlış eşleşme riski taşıdığı için `etken_madde` boş bırakılır; ileride TİTCK verisiyle
-  doldurulacak.
+- **Etkin madde:** EK-4/A'da etkin madde sütunu yoktur; yükleyici `etken_madde` yazmaz ve
+  yeniden yüklemede türetilmiş/onaylı değerleri ezmez. Tahmin yapılmaz; `etken_madde_turet.py`
+  yalnızca iki kaynaktan türetir:
+  - **Çapa marka** (`etken_madde_capalari.json`): ilaç adı listedeki bir marka önekiyle başlıyorsa
+    (kelime sınırında, en uzun önek kazanır: `GALVUS MET` > `GALVUS`) → `etken_madde_kaynagi = capa`.
+  - **Eşdeğer grup yayılımı:** gruptaki çapalı ürünlerin hepsi aynı etkin maddeyi veriyorsa
+    çapasız ürünlere yayılır → `grup`. Çapalar farklıysa grup çatışmadır, hiçbir ürününe yazılmaz.
+    `E954A/ E954C` gibi çok kodlu hücrelerde ürün her gruba ait sayılır.
+  - Yazılan her satır `etken_madde_onay = bekliyor`; `onayli` satırlara dokunulmaz.
+  ```bash
+  python etken_madde_turet.py --kuru-calistir   # yazmadan rapor
+  python etken_madde_turet.py
+  ```
+  Konsolda yalnızca sayılar, çatışan grup kodları ve çapa önekleri görünür; ürün adı örnekleri ve
+  mg uyuşmazlıkları (eczacıya bakılacak liste) `veri/etken_madde_raporu.csv`'dedir (git dışı).
+  PostgreSQL'de eski tablo `python db_init.py` ile güncellenir (sütun ekleme, `etken_madde` → JSONB).
+- **Kural motoruna bağlama (varsayılan kapalı):** `sut_rules.json` → `ilac_cozumleme.aktif`.
+  Açıkken reçetedeki ilaç adı EK-4/A'dan çözülür (önce tam ad, sonra "ad güç" öneki; eşleşenlerin
+  etkin maddesi farklıysa çözülmez) ve ada `[etken: ...]` eklenerek mevcut kurallara verilir.
+  Veritabanı yoksa `ILAC_COZUMLEME` bilgi kartı yazılır, ad olduğu gibi değerlendirilir.
 - **Arama:** `GET /api/v1/ilac/ara?q=...&limit=10`.
   - Önce barkodun tam eşleşmesi gelir, sonra adında sorgudaki tüm kelimeleri içeren kayıtlar.
   - Türkçe karakterli ve karaktersiz yazım aynı sonucu verir.
@@ -389,6 +406,8 @@ db_init.py            Veritabanı tablolarını oluşturur (DATABASE_URL gerekir
 istatistik.py         Anonim kural istatistiği: kayıt (sayaç) ve maskeli özet
 ek4a.py               EK-4/A hücre ayrıştırma, ad/barkod normalizasyonu ve ilaç araması (hasta verisi yok)
 ek4a_yukle.py         EK-4/A xlsx yükleyici: kuru çalıştırma, tek işlemde upsert (openpyxl gerekir)
+etken_madde_turet.py  EK-4/A marka → etkin madde türetme (çapa + eşdeğer grup), kuru çalıştırma, rapor
+etken_madde_capalari.json  Çapa marka listesi (marka öneki → etkin madde; eczacı onayı bekliyor)
 veri/                 Gerçek resmi listeler (EK-4/A xlsx); .gitignore'da, depoya girmez
 seed_sentetik.py      30 sentetik hasta ve ilaç geçmişi yükler (yer tutucu veri)
 schema.sql            PostgreSQL şeması (db.py ile birebir; elle kurulum/inceleme için)
