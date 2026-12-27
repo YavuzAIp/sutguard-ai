@@ -413,6 +413,16 @@
     sonucBolumu.setAttribute("aria-busy", acik ? "true" : "false");
   }
 
+  // Analiz bitince: odak sonuç başlığına (kaydırmadan); başlık ekran dışındaysa yumuşak kaydır.
+  function sonucuGoster() {
+    sonucBaslik.focus({ preventScroll: true });
+    var r = sonucBaslik.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) {
+      var az = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      sonucBaslik.scrollIntoView({ behavior: az ? "auto" : "smooth", block: "start" });
+    }
+  }
+
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     if (analizDugmesi.disabled) return;
@@ -429,7 +439,7 @@
       return yanit.json().catch(function () { return null; }).then(function (govde) {
         if (yanit.ok && govde) {
           sonucuCiz(govde);
-          sonucBaslik.focus();
+          sonucuGoster();
         } else if (yanit.status === 422 && govde && Array.isArray(govde.detail)) {
           mesajGoster("Form hatalı.", "Lütfen formdaki işaretli alanları düzeltin.");
           hatalariGoster(govde.detail, olusan.gecmisSatirlari);
@@ -608,7 +618,8 @@
     (g.gecmis_ilaclar || []).forEach(function (k) { gecmisSatirEkle(k, false); });
     if (g.ayni_recetedeki_ilaclar) document.getElementById("ayni_recetedeki_ilaclar").value = g.ayni_recetedeki_ilaclar.join("\n");
     icdSorgula();
-    analizDugmesi.focus();
+    // Odak ve kaydırma yok: odak basılan örnek düğmesinde kalır, kullanıcı doldurulan
+    // alanları olduğu yerde görür. Analiz yalnızca "Analiz et" ile çalışır.
   }
 
   document.querySelectorAll("[data-ornek]").forEach(function (b) {

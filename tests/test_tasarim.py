@@ -238,3 +238,37 @@ def test_panel_mevcut_davranislar_korundu(c):
     for parca in ("function icdSorgula()", "function istatistikYukle()", "function sonucuCiz(",
                   "API_HASTA", 'document.getElementById("ornek-verileri")'):
         assert parca in js, parca
+
+
+def _fonksiyon_govdesi(js, imza):
+    """2 boşluk girintili bir fonksiyonun gövdesi (imzadan ilk '\\n  }\\n' satırına kadar)."""
+    bas = js.index(imza)
+    return js[bas:js.index("\n  }\n", bas)]
+
+
+KAYDIRAN = re.compile(r"scrollIntoView|scrollTo|scrollBy|\.focus\(|requestSubmit|\.submit\(|\.click\(")
+
+
+def test_ornek_yukleme_sayfayi_kaydirmaz_ve_analiz_calistirmaz(c):
+    js = c.get("/js/arayuz.js").text
+    govde = _fonksiyon_govdesi(js, "function ornekYukle(")
+    assert not KAYDIRAN.search(govde), KAYDIRAN.search(govde).group(0)
+    assert "zamanAsimliFetch(API_ANALIZ" not in govde
+    # formuSifirla da örnek yüklerken çağrılır: o da kaydırmamalı
+    assert not KAYDIRAN.search(_fonksiyon_govdesi(js, "function formuSifirla("))
+    isleyici = re.search(r'querySelectorAll\("\[data-ornek\]"\)\.forEach\(function \(b\) \{\n(.*?)\n  \}\);', js, re.S)
+    assert isleyici and not KAYDIRAN.search(isleyici.group(1))
+    t = c.get("/arayuz").text
+    dugmeler = re.findall(r"<[^>]*data-ornek=[^>]*>", t)
+    assert len(dugmeler) == 3 and all(d.startswith('<button type="button"') for d in dugmeler)
+
+
+def test_sonuc_yalnizca_analizden_sonra_kaydirmadan_odaklanir(c):
+    js = c.get("/js/arayuz.js").text
+    govde = _fonksiyon_govdesi(js, "function sonucuGoster(")
+    assert "sonucBaslik.focus({ preventScroll: true })" in govde
+    assert "getBoundingClientRect" in govde and 'behavior: az ? "auto" : "smooth"' in govde
+    # yalnızca başarılı analiz yanıtında çağrılır
+    assert js.count("sonucuGoster();") == 1
+    assert "sonucuCiz(govde);\n          sonucuGoster();" in js
+    assert not re.search(r"\.focus\(\)", govde)
