@@ -75,7 +75,16 @@ ve T.C. sütunu yalnızca `0` ile başlayan (geçerli olamayan) sahte değer kab
 # Windows PowerShell:  $env:DATABASE_URL = "postgresql://KULLANICI:ŞİFRE@SUNUCU:5432/VERITABANI"
 python db_init.py          # tüm tabloları oluşturur (hasta, istatistik, kimlik, EK-4/A)
 python seed_sentetik.py    # 30 sentetik hasta (random.seed(42)); --sifirla ile yeniden yükler
+python demo_senaryolari.py # 10 sentetik demo hastası (DEMO-01..10); --sifirla yalnızca DEMO'ları yeniler
 ```
+
+**Demo senaryoları (SENTETİK VERİ):** `demo_senaryolari.py` tamamen yapay 10 hasta (`DEMO-01` …
+`DEMO-10`, T.C. alanı `0` ile başlar, `is_synthetic = true`) ve ilaç geçmişi yükler; gerçek kişi,
+T.C. veya reçete verisi içermez. Tekrar çalıştırmak çift kayıt üretmez; `--sifirla` yalnızca DEMO
+hastalarını siler, `seed_sentetik.py` kayıtlarına dokunmaz. Her senaryonun hasta kodu, reçete JSON'u
+ve beklenen sonucu [DEMO_SENARYOLARI.md](DEMO_SENARYOLARI.md) dosyasındadır (`--md` ile üretilir);
+beklenen sonuçlar gerçek kural dosyalarıyla testte doğrulanır. Demo sırasında `MEDULA_MOD`
+tanımlanmamalıdır (sahte kaynakta DEMO hastaları yoktur).
 
 - `ReceteGirdi.hasta_kodu` verilirse ve `gecmis_ilaclar` boşsa geçmiş veritabanından doldurulur;
   istekte elle gelen `gecmis_ilaclar` her zaman önceliklidir.
@@ -410,6 +419,8 @@ etken_madde_turet.py  EK-4/A marka → etkin madde türetme (çapa + eşdeğer g
 etken_madde_capalari.json  Çapa marka listesi (marka öneki → etkin madde; eczacı onayı bekliyor)
 veri/                 Gerçek resmi listeler (EK-4/A xlsx); .gitignore'da, depoya girmez
 seed_sentetik.py      30 sentetik hasta ve ilaç geçmişi yükler (yer tutucu veri)
+demo_senaryolari.py   10 sentetik demo hastası (DEMO-01..10), sonucu belli senaryolar; DEMO_SENARYOLARI.md'yi üretir
+DEMO_SENARYOLARI.md   Demo senaryo tablosu ve reçete JSON'ları (sentetik; betikle üretilir)
 schema.sql            PostgreSQL şeması (db.py ile birebir; elle kurulum/inceleme için)
 sut_rules.json        İlaç grupları ve kural parametreleri (eşikler, süreler, izinli tanı/branşlar)
 resmi_tatiller.json   Reçete geçerlilik hesabında atlanacak resmi tatiller (başlangıçta boş)
